@@ -1,5 +1,5 @@
 /* StikkoSax — Offline-capable Service Worker (Network-first for fresh updates, Cache fallback offline) */
-const CACHE = 'stikkosax-v0.1.1';
+const CACHE = 'stikkosax-v0.2.0';
 const ASSETS = [
   './',
   './index.html',
@@ -32,6 +32,19 @@ self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
   const url = new URL(e.request.url);
   if (url.origin !== self.location.origin) return;
+  // Cache-first for immutable real instrument MP3 samples under sounds/, network-first for app code
+  if (url.pathname.includes('/sounds/')) {
+    e.respondWith(
+      caches.match(e.request).then((hit) => hit || fetch(e.request).then((res) => {
+        if (res && res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE).then((c) => c.put(e.request, copy)).catch(() => {});
+        }
+        return res;
+      }))
+    );
+    return;
+  }
   e.respondWith(
     fetch(e.request)
       .then((res) => {

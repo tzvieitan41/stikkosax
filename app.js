@@ -6,7 +6,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '0.1.0';
+  const APP_VERSION = '0.2.0';
   const SPEEDS = [1.0, 0.85, 0.75, 0.6, 0.5];
   const OCTAVE_MODES = ['auto', 0, 12, -12];
 
@@ -142,11 +142,13 @@
   // === Visual Components ===
   const saxDiagram = window.SAX_SVG.createSaxDiagram($('saxDiagram'), {
     onKeyClick: () => {
-      // Replay current or previewed note when user taps diagram
+      // Replay current or previewed note using the real recorded saxophone for state.saxType
       const m = getDisplayedWrittenMidi();
       if (m != null) {
         const concert = window.SAX.writtenToConcert(m, state.saxType, state.appliedOctaveShift);
-        window.SAX_AUDIO.playSaxNote(concert, null, 0.5, 0.24);
+        const playIt = () => window.SAX_AUDIO.playSaxNote(concert, null, 0.7, 0.28, state.saxType);
+        if (window.SAX_AUDIO.isBankReady(state.saxType)) playIt();
+        else window.SAX_AUDIO.preloadBank(state.saxType).then(playIt);
       }
     }
   });
@@ -190,7 +192,9 @@
         if (state.playing) pausePlayback();
         state.previewWrittenMidi = m;
         const concert = window.SAX.writtenToConcert(m, state.saxType, 0);
-        window.SAX_AUDIO.playSaxNote(concert, null, 0.65, 0.26);
+        const playIt = () => window.SAX_AUDIO.playSaxNote(concert, null, 0.85, 0.28, state.saxType);
+        if (window.SAX_AUDIO.isBankReady(state.saxType)) playIt();
+        else window.SAX_AUDIO.preloadBank(state.saxType).then(playIt);
         renderFrame();
       });
       strip.appendChild(btn);
@@ -312,27 +316,44 @@
     return Math.max(0, state.playStartSongTime + elapsed);
   }
 
-  function startPlayback() {
+  async function startPlayback() {
     if (!state.song) return;
     if (state.curTime >= state.song.duration - 0.05) state.curTime = 0;
     state.previewWrittenMidi = null;
     state.waitingForNoteIdx = -1;
 
+    // Unlock Web Audio synchronously inside user gesture (required on iPhone Safari)
     const ctx = window.SAX_AUDIO.getCtx();
     state.playing = true;
+    updatePlayIcon();
+
+    // Ensure real saxophone & piano sample banks are decoded before scheduling the first note
+    const needsSax = state.song.source !== 'audio' || state.listenMode === 'sax';
+    const needsPiano = Boolean(state.song.chords) && state.listenMode !== 'sax';
+    const waits = [];
+    if (needsSax && !window.SAX_AUDIO.isBankReady(state.saxType)) {
+      waits.push(window.SAX_AUDIO.preloadBank(state.saxType));
+    }
+    if (needsPiano && !window.SAX_AUDIO.isBankReady('piano')) {
+      waits.push(window.SAX_AUDIO.preloadBank('piano'));
+    }
+    if (waits.length) {
+      await Promise.all(waits);
+      if (!state.playing) return; // User paused while loading
+    }
+
     state.playStartCtxTime = ctx.currentTime;
     state.playStartSongTime = state.curTime;
 
     // Start original audio buffer if audio song and not 'sax' only mode
     startAudioBufferIfNeeded();
 
-    // Find next note & chord indices for synth scheduler
+    // Find next note & chord indices for real-sample scheduler
     state.schedNextNoteIdx = findFirstIndexAfter(state.song.concertNotes, state.curTime - 0.02);
     state.schedNextChordIdx = state.song.chords
       ? findFirstIndexAfter(state.song.chords, state.curTime - 0.02)
       : 0;
 
-    updatePlayIcon();
     scheduleTick();
     state.schedTimer = setInterval(scheduleTick, 35);
     loopAnim();
@@ -341,7 +362,7 @@
   function startAudioBufferIfNeeded() {
     stopAudioBuffer();
     if (!state.song || state.song.source !== 'audio' || !state.song.audioBuffer) return;
-    if (state.listenMode === 'sax') return; // Sax-only plays synthesized extracted melody
+    if (state.listenMode === 'sax') return; // Sax-only plays real sampled extracted melody
     const ctx = window.SAX_AUDIO.getCtx();
     const src = ctx.createBufferSource();
     src.buffer = state.song.audioBuffer;
@@ -369,6 +390,7 @@
     state.curTime = getPlayheadSongTime();
     state.playing = false;
     stopAudioBuffer();
+    window.SAX_AUDIO.stopAll();
     clearInterval(state.schedTimer);
     state.schedTimer = 0;
     cancelAnimationFrame(state.rafId);
@@ -445,34 +467,34 @@
     const lookAheadSong = 0.18 * spd;
     const horizon = nowSong + lookAheadSong;
 
-    // Schedule synth sax notes when needed:
+    // Schedule real sampled sax notes when needed:
     // - For demos & MIDI: play sax in 'full' and 'sax' modes
-    // - For audio files: play synth sax ONLY in 'sax' mode (or quiet guide in 'full'? Keep 'full' clean original audio, 'sax' = extracted synth!)
-    const playSynthSax =
+    // - For audio files: play sampled sax ONLY in 'sax' mode
+    const playSampledSax =
       (state.song.source !== 'audio' && state.listenMode !== 'backing') ||
       (state.song.source === 'audio' && state.listenMode === 'sax');
 
-    if (playSynthSax) {
+    if (playSampledSax) {
       const notes = state.song.concertNotes;
       while (state.schedNextNoteIdx < notes.length && notes[state.schedNextNoteIdx].t <= horizon) {
         const n = notes[state.schedNextNoteIdx++];
         if (n.t < nowSong - 0.05) continue;
         const whenCtx = state.playStartCtxTime + (n.t - state.playStartSongTime) / spd;
-        const durCtx = Math.max(0.08, n.dur / spd);
-        const vol = state.listenMode === 'sax' ? 0.27 : 0.23;
-        window.SAX_AUDIO.playSaxNote(n.midi, whenCtx, durCtx, vol);
+        const durCtx = Math.max(0.09, n.dur / spd);
+        const vol = state.listenMode === 'sax' ? 0.30 : 0.27;
+        window.SAX_AUDIO.playSaxNote(n.midi, whenCtx, durCtx, vol, state.saxType);
       }
     }
 
-    // Schedule backing chords for built-in demos in 'full' and 'backing' modes
+    // Schedule real Steinway B piano backing chords for built-in demos in 'full' and 'backing' modes
     if (state.song.chords && state.listenMode !== 'sax') {
       const chords = state.song.chords;
       while (state.schedNextChordIdx < chords.length && chords[state.schedNextChordIdx].t <= horizon) {
         const ch = chords[state.schedNextChordIdx++];
         if (ch.t < nowSong - 0.05) continue;
         const whenCtx = state.playStartCtxTime + (ch.t - state.playStartSongTime) / spd;
-        const durCtx = Math.max(0.12, ch.dur / spd);
-        window.SAX_AUDIO.playBackingChord(ch.midis, whenCtx, durCtx, 0.085);
+        const durCtx = Math.max(0.15, ch.dur / spd);
+        window.SAX_AUDIO.playBackingChord(ch.midis, whenCtx, durCtx, 0.14);
       }
     }
   }
@@ -1133,6 +1155,7 @@
         document.querySelectorAll('.sax-bar button').forEach((b) =>
           b.setAttribute('aria-pressed', String(b.dataset.sax === id))
         );
+        window.SAX_AUDIO.preloadBank(id);
         recomputeWrittenNotes();
       });
     });
@@ -1336,6 +1359,10 @@
       concertNotes: first.notes,
       chords: first.chords
     }, false);
+
+    // Preload real saxophone & piano samples in background for instant acoustic playback
+    window.SAX_AUDIO.preloadBank(state.saxType);
+    window.SAX_AUDIO.preloadBank('piano');
 
     // Register Service Worker when served over http(s)
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
