@@ -1,0 +1,1226 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+  <meta name="theme-color" content="#0d1017">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="description" content="StikkoSax — Interactive saxophone fingering visualizer & melody extractor for any song (Alto Eb, Tenor Bb, Soprano, Baritone).">
+  <title>StikkoSax — אצבוע סקסופון לכל שיר</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23f5a524'/%3E%3Cpath d='M24 12c5 0 8 3 8 8v22a9 9 0 0 0 9 9 9 9 0 0 0 9-9v-5' fill='none' stroke='%231c1304' stroke-width='6' stroke-linecap='round'/%3E%3Cpath d='M42 36h14' stroke='%231c1304' stroke-width='6' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="manifest" href="manifest.webmanifest">
+  <style>
+    :root {
+      --bg: #0d1017;
+      --panel: #151a25;
+      --panel2: #1c2231;
+      --panel3: #242c3f;
+      --line: rgba(255, 255, 255, 0.08);
+      --line2: rgba(255, 255, 255, 0.14);
+      --text: #eef2f9;
+      --muted: #8f9bb3;
+      --accent: #f5a524;
+      --accent2: #ffd166;
+      --accent-dark: #1c1304;
+      --next: #38bdf8;
+      --good: #34d399;
+      --danger: #ff5c5c;
+      --radius: 16px;
+      --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font);
+      min-height: 100%;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body {
+      padding: max(10px, env(safe-area-inset-top)) 12px max(24px, env(safe-area-inset-bottom));
+      background-image:
+        radial-gradient(ellipse 80% 45% at 50% -10%, rgba(245, 165, 36, 0.10), transparent 70%);
+    }
+
+    .wrap {
+      max-width: 560px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+    }
+
+    /* === Top Header === */
+    header.topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 2px 2px 0;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .brand-icon {
+      width: 32px; height: 32px;
+      border-radius: 10px;
+      background: linear-gradient(145deg, #f8be4c, #d98409);
+      display: grid;
+      place-items: center;
+      color: var(--accent-dark);
+      flex: 0 0 auto;
+      box-shadow: 0 4px 12px rgba(245, 165, 36, 0.25);
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      line-height: 1.1;
+    }
+    .brand-sub {
+      font-size: 11px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex: 0 0 auto;
+    }
+    .icon-pill {
+      appearance: none;
+      border: 1px solid var(--line);
+      background: var(--panel);
+      color: var(--text);
+      font: inherit;
+      font-size: 12.5px;
+      font-weight: 700;
+      height: 34px;
+      padding: 0 10px;
+      border-radius: 10px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+    }
+    .icon-pill:active { transform: scale(0.96); }
+    select.icon-pill { padding-inline: 8px; }
+
+    /* === Sax Type Bar === */
+    .sax-bar {
+      display: flex;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 13px;
+      padding: 4px;
+      gap: 4px;
+    }
+    .sax-bar button {
+      flex: 1;
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      font: inherit;
+      font-size: 13px;
+      font-weight: 700;
+      min-height: 36px;
+      border-radius: 9px;
+      cursor: pointer;
+      transition: background 0.16s, color 0.16s;
+      white-space: nowrap;
+      padding: 0 6px;
+    }
+    .sax-bar button[aria-pressed="true"] {
+      background: linear-gradient(180deg, rgba(245, 165, 36, 0.22), rgba(245, 165, 36, 0.10));
+      color: var(--accent2);
+      box-shadow: inset 0 0 0 1px rgba(245, 165, 36, 0.35);
+    }
+
+    /* === Hero Stage Card === */
+    .stage {
+      position: relative;
+      background: linear-gradient(180deg, #161c29 0%, #111621 100%);
+      border: 1px solid var(--line);
+      border-radius: 20px;
+      overflow: hidden;
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.38);
+    }
+
+    /* Scrolling Notation Strip */
+    .staff-wrap {
+      position: relative;
+      height: 112px;
+      border-bottom: 1px solid var(--line);
+      background: #10141f;
+      direction: ltr;
+    }
+    #notationCanvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .staff-tools {
+      position: absolute;
+      top: 6px;
+      right: 8px;
+      display: flex;
+      gap: 5px;
+      z-index: 2;
+    }
+    .mini-chip {
+      appearance: none;
+      border: 1px solid var(--line2);
+      background: rgba(16, 20, 31, 0.78);
+      backdrop-filter: blur(6px);
+      color: var(--muted);
+      font: inherit;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+    .mini-chip[aria-pressed="true"] {
+      color: var(--accent2);
+      border-color: rgba(245, 165, 36, 0.45);
+      background: rgba(245, 165, 36, 0.14);
+    }
+
+    /* Sax Diagram + Live Note Readout Split */
+    .stage-main {
+      display: grid;
+      grid-template-columns: minmax(175px, 1.05fr) minmax(135px, 0.95fr);
+      align-items: center;
+      gap: 8px;
+      padding: 10px 12px 12px;
+      min-height: 292px;
+    }
+    @media (max-width: 390px) {
+      .stage-main {
+        grid-template-columns: 1.08fr 0.92fr;
+        padding: 8px 8px 10px;
+        gap: 6px;
+      }
+    }
+
+    .sax-holder {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+    }
+    .sax-svg {
+      width: 100%;
+      max-width: 236px;
+      height: auto;
+      display: block;
+      user-select: none;
+      direction: ltr;
+    }
+    .sax-zone-lbl {
+      font-size: 10px;
+      font-weight: 700;
+      fill: rgba(143, 155, 179, 0.65);
+      letter-spacing: 0.04em;
+    }
+    .sax-key rect, .sax-key circle, .sax-key ellipse {
+      fill: url(#keyPearl);
+      stroke: rgba(255, 255, 255, 0.18);
+      stroke-width: 1.4;
+      transition: fill 0.08s ease, stroke 0.08s ease, filter 0.1s ease;
+    }
+    .sax-key-lbl {
+      font-size: 10.5px;
+      font-weight: 700;
+      fill: rgba(226, 232, 240, 0.55);
+      pointer-events: none;
+      user-select: none;
+      direction: ltr;
+      unicode-bidi: isolate;
+    }
+    .sax-key-main .sax-key-lbl { font-size: 13px; }
+    .sax-key-bis .sax-key-lbl { font-size: 8.5px; }
+    .sax-key-small .sax-key-lbl { font-size: 9px; }
+
+    /* Active pressed key */
+    .sax-key.active rect, .sax-key.active circle, .sax-key.active ellipse {
+      fill: url(#keyGold);
+      stroke: #fff3c4;
+      stroke-width: 1.8;
+      filter: url(#goldGlow);
+    }
+    .sax-key.active .sax-key-lbl {
+      fill: #1b1204;
+      font-weight: 800;
+    }
+
+    /* Upcoming next-note preview key */
+    .sax-key.next rect, .sax-key.next circle, .sax-key.next ellipse {
+      fill: rgba(56, 189, 248, 0.16);
+      stroke: var(--next);
+      stroke-width: 1.8;
+      stroke-dasharray: 3 2;
+    }
+    .sax-key.next .sax-key-lbl {
+      fill: #bae6fd;
+    }
+
+    .sax-open-badge { transition: opacity 0.12s ease; pointer-events: none; }
+    .sax-open-txt { font-size: 11px; font-weight: 800; fill: var(--accent2); letter-spacing: 0.05em; }
+
+    /* Right-hand Note Info Column */
+    .note-panel {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      min-width: 0;
+    }
+    .note-card {
+      background: rgba(13, 16, 23, 0.58);
+      border: 1px solid var(--line);
+      border-radius: 15px;
+      padding: 11px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .note-kicker {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--muted);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .reg-tag {
+      font-size: 10px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: rgba(245, 165, 36, 0.14);
+      color: var(--accent2);
+      font-weight: 700;
+    }
+    .note-big {
+      font-size: 32px;
+      font-weight: 800;
+      line-height: 1.08;
+      letter-spacing: -0.02em;
+      color: var(--accent2);
+      min-height: 36px;
+    }
+    .note-big.is-rest {
+      color: var(--muted);
+      font-size: 22px;
+    }
+    .note-sub {
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+    .note-sub b { color: var(--text); font-weight: 700; }
+
+    .hand-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      margin-top: 4px;
+      padding-top: 7px;
+      border-top: 1px solid var(--line);
+    }
+    .hand-row {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 12px;
+    }
+    .hand-row span { color: var(--muted); flex: 0 0 auto; }
+    .hand-row strong {
+      color: var(--text);
+      font-weight: 700;
+      text-align: end;
+      direction: ltr;
+      unicode-bidi: plaintext;
+    }
+
+    .alt-btn {
+      appearance: none;
+      margin-top: 5px;
+      border: 1px solid rgba(245, 165, 36, 0.35);
+      background: rgba(245, 165, 36, 0.10);
+      color: var(--accent2);
+      font: inherit;
+      font-size: 11.5px;
+      font-weight: 700;
+      border-radius: 9px;
+      padding: 5px 8px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .alt-btn[hidden] { display: none; }
+    .alt-btn:active { transform: scale(0.97); }
+
+    .next-card {
+      background: rgba(56, 189, 248, 0.06);
+      border: 1px solid rgba(56, 189, 248, 0.18);
+      border-radius: 13px;
+      padding: 8px 11px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .next-card span { font-size: 11.5px; color: #93c5fd; font-weight: 600; }
+    .next-card strong { font-size: 15px; color: #e0f2fe; font-weight: 800; }
+
+    /* Live Mic Tuner / Wait Bar */
+    .mic-bar {
+      border-top: 1px solid var(--line);
+      background: rgba(11, 15, 23, 0.85);
+      padding: 9px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .mic-bar[hidden] { display: none; }
+    .mic-read {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+    }
+    .mic-dot {
+      width: 9px; height: 9px;
+      border-radius: 50%;
+      background: var(--good);
+      box-shadow: 0 0 8px var(--good);
+      animation: pulse 1.3s ease-in-out infinite;
+    }
+    @keyframes pulse { 50% { opacity: 0.35; } }
+    .mic-note {
+      font-weight: 800;
+      font-size: 15px;
+      color: var(--text);
+      min-width: 64px;
+    }
+    .mic-note.matched { color: var(--good); }
+    .mic-cents {
+      font-size: 11.5px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+      direction: ltr;
+    }
+    .wait-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--text);
+      cursor: pointer;
+    }
+    .wait-toggle input { accent-color: var(--accent); width: 16px; height: 16px; }
+
+    /* Chromatic Note Explorer Strip */
+    .explorer {
+      border-top: 1px solid var(--line);
+      background: #10141f;
+      padding: 7px 8px;
+      direction: ltr;
+    }
+    .explorer[hidden] { display: none; }
+    .note-strip {
+      display: flex;
+      gap: 5px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      padding-bottom: 2px;
+      -webkit-overflow-scrolling: touch;
+    }
+    .note-strip::-webkit-scrollbar { display: none; }
+    .nkey {
+      flex: 0 0 auto;
+      min-width: 44px;
+      height: 36px;
+      border-radius: 9px;
+      border: 1px solid var(--line);
+      background: var(--panel);
+      color: var(--text);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      line-height: 1.05;
+      padding: 0 6px;
+    }
+    .nkey.acc { background: #131824; color: #c7d2e4; border-color: rgba(255,255,255,0.06); }
+    .nkey.active {
+      background: var(--accent);
+      color: var(--accent-dark);
+      border-color: var(--accent2);
+    }
+    .nkey small { font-size: 9.5px; opacity: 0.72; font-weight: 600; }
+
+    /* Stage Overlays (Processing & Mic Recording) */
+    .overlay {
+      position: absolute;
+      inset: 0;
+      background: rgba(9, 12, 18, 0.90);
+      backdrop-filter: blur(6px);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      z-index: 6;
+      padding: 20px;
+      text-align: center;
+    }
+    .overlay[hidden] { display: none; }
+    .spinner {
+      width: 40px; height: 40px;
+      border-radius: 50%;
+      border: 3.5px solid rgba(255, 255, 255, 0.12);
+      border-top-color: var(--accent);
+      animation: spin 0.85s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .ov-bar {
+      width: min(240px, 72%);
+      height: 6px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.12);
+      overflow: hidden;
+    }
+    .ov-bar i {
+      display: block;
+      height: 100%;
+      width: 0;
+      background: var(--accent);
+      transition: width 0.15s linear;
+    }
+    .rec-dot {
+      width: 14px; height: 14px;
+      border-radius: 50%;
+      background: var(--danger);
+      animation: pulse 1s ease-in-out infinite;
+    }
+    .rec-head { display: flex; align-items: center; gap: 9px; font-size: 18px; font-weight: 800; }
+    .rec-time { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 16px; font-weight: 700; }
+    .rec-meter {
+      width: min(240px, 72%);
+      height: 8px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.12);
+      overflow: hidden;
+    }
+    .rec-meter i { display: block; height: 100%; width: 0; background: var(--danger); transition: width 0.06s linear; }
+    .rec-stop {
+      border: 0;
+      background: var(--danger);
+      color: #fff;
+      font: inherit;
+      font-size: 15px;
+      font-weight: 800;
+      padding: 12px 24px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+    .ov-cancel {
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid var(--line2);
+      color: var(--text);
+      font: inherit;
+      font-size: 13px;
+      font-weight: 700;
+      padding: 6px 16px;
+      border-radius: 10px;
+      cursor: pointer;
+    }
+
+    /* === Song Info & Quick Chips === */
+    .song-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding: 0 2px;
+    }
+    .song-title-wrap {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+    #songTitle {
+      font-size: 14.5px;
+      font-weight: 800;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #songStats {
+      font-size: 12px;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .song-chips {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .chip-btn, select.chip-btn {
+      appearance: none;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      color: var(--text);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 5px 10px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+    .chip-btn[hidden], select.chip-btn[hidden] { display: none; }
+    .chip-btn.on {
+      border-color: rgba(245, 165, 36, 0.45);
+      color: var(--accent2);
+      background: rgba(245, 165, 36, 0.12);
+    }
+
+    /* === Scrubber & Transport === */
+    .progress {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      direction: ltr;
+    }
+    .progress span {
+      font-variant-numeric: tabular-nums;
+      font-size: 12.5px;
+      color: var(--muted);
+      min-width: 38px;
+      text-align: center;
+    }
+    .seek-wrap {
+      position: relative;
+      flex: 1;
+      display: flex;
+      align-items: center;
+    }
+    #loopBand {
+      position: absolute;
+      top: 50%;
+      height: 14px;
+      transform: translateY(-50%);
+      background: rgba(245, 165, 36, 0.28);
+      border: 1.5px solid var(--accent);
+      border-radius: 5px;
+      pointer-events: none;
+    }
+    #loopBand[hidden] { display: none; }
+
+    input[type=range] {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 32px;
+      background: transparent;
+      margin: 0;
+      direction: ltr;
+      touch-action: none;
+    }
+    input[type=range]::-webkit-slider-runnable-track {
+      height: 7px;
+      border-radius: 4px;
+      background: linear-gradient(90deg, var(--accent) var(--p, 0%), #283044 var(--p, 0%));
+    }
+    input[type=range]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 24px; height: 24px;
+      border-radius: 50%;
+      background: #fff;
+      margin-top: -8.5px;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.48);
+    }
+    #syncRange::-webkit-slider-runnable-track {
+      background: #283044;
+    }
+
+    .transport {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 20px;
+      margin: 2px 0;
+    }
+    .round {
+      appearance: none;
+      border: 1px solid var(--line);
+      background: var(--panel2);
+      color: var(--text);
+      width: 54px; height: 54px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+    .round:active { transform: scale(0.95); }
+    .round.big {
+      width: 72px; height: 72px;
+      border: 0;
+      background: linear-gradient(180deg, #f8be4c, #df8d0e);
+      color: var(--accent-dark);
+      box-shadow: 0 8px 24px rgba(245, 165, 36, 0.30);
+    }
+    .round svg { width: 24px; height: 24px; fill: currentColor; }
+    .round.big svg { width: 32px; height: 32px; }
+
+    /* === Practice Row & Listen Mode === */
+    .practice-row {
+      display: flex;
+      gap: 8px;
+    }
+    .pbtn {
+      flex: 1;
+      min-height: 42px;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      color: var(--text);
+      font: inherit;
+      font-size: 13px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 0 8px;
+      cursor: pointer;
+    }
+    .pbtn:active { transform: scale(0.97); }
+    .pbtn b { color: var(--accent2); }
+    .pbtn[aria-pressed="true"], .pbtn.on {
+      border-color: rgba(245, 165, 36, 0.55);
+      background: rgba(245, 165, 36, 0.14);
+      color: var(--accent2);
+    }
+
+    .listen-bar {
+      display: flex;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 13px;
+      padding: 4px;
+      gap: 4px;
+    }
+    .listen-bar button {
+      flex: 1;
+      min-height: 38px;
+      border: 0;
+      border-radius: 9px;
+      background: transparent;
+      color: var(--muted);
+      font: inherit;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .listen-bar button[aria-pressed="true"] {
+      background: var(--panel2);
+      color: var(--accent2);
+    }
+
+    /* === Source Buttons & Demo / My Songs Strips === */
+    .actions-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 8px;
+    }
+    .cta-file {
+      position: relative;
+      overflow: hidden;
+      min-height: 52px;
+      border: 0;
+      border-radius: 14px;
+      background: linear-gradient(180deg, #f7b744, #df8d0e);
+      color: var(--accent-dark);
+      font: inherit;
+      font-size: 16.5px;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      cursor: pointer;
+      box-shadow: 0 6px 20px rgba(245, 165, 36, 0.20);
+    }
+    .cta-file input {
+      position: absolute;
+      inset: 0;
+      opacity: 0;
+      cursor: pointer;
+    }
+    .cta-rec {
+      min-height: 44px;
+      border: 1px solid var(--line);
+      border-radius: 13px;
+      background: var(--panel);
+      color: #ff9a9a;
+      font: inherit;
+      font-size: 14px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      cursor: pointer;
+    }
+    .cta-rec:active, .cta-file:active { transform: scale(0.98); }
+
+    .strip-section {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .strip-section[hidden] { display: none; }
+    .strip-head {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 800;
+      padding: 0 2px;
+    }
+    .strip-head small { font-weight: 400; color: var(--muted); font-size: 11.5px; }
+    .pill-strip {
+      display: flex;
+      gap: 8px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      padding-bottom: 2px;
+      -webkit-overflow-scrolling: touch;
+    }
+    .pill-strip::-webkit-scrollbar { display: none; }
+    .song-pill {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      overflow: hidden;
+      max-width: 220px;
+    }
+    .song-pill.cur {
+      border-color: var(--accent);
+      background: rgba(245, 165, 36, 0.08);
+    }
+    .song-pill .open {
+      background: none;
+      border: 0;
+      color: var(--text);
+      font: inherit;
+      padding: 8px 12px;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 2px;
+      cursor: pointer;
+      text-align: start;
+      min-width: 0;
+    }
+    .song-pill .nm {
+      font-size: 13px;
+      font-weight: 700;
+      max-width: 165px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .song-pill .mt { font-size: 11px; color: var(--muted); }
+    .song-pill .del {
+      background: none;
+      border: 0;
+      color: var(--muted);
+      font-size: 18px;
+      padding: 8px 10px;
+      cursor: pointer;
+    }
+
+    /* === Bluetooth Sync Panel === */
+    .sync-card {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 10px 14px 8px;
+    }
+    .sync-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 13px;
+      font-weight: 700;
+    }
+    .sync-val {
+      font-variant-numeric: tabular-nums;
+      color: var(--accent2);
+      direction: ltr;
+      margin-inline: 6px;
+    }
+    .sync-reset {
+      background: none;
+      border: 1px solid var(--line);
+      color: var(--muted);
+      font: inherit;
+      font-size: 11.5px;
+      font-weight: 700;
+      padding: 3px 9px;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+    .sync-hint {
+      font-size: 11.5px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    /* === Toast & Modal === */
+    #toast {
+      position: fixed;
+      left: 50%;
+      bottom: max(18px, env(safe-area-inset-bottom));
+      transform: translateX(-50%) translateY(20px);
+      background: #1f2738;
+      border: 1px solid var(--line2);
+      color: var(--text);
+      font-size: 13.5px;
+      font-weight: 600;
+      padding: 10px 16px;
+      border-radius: 12px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s, transform 0.2s;
+      z-index: 40;
+      max-width: min(92vw, 440px);
+      text-align: center;
+    }
+    #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    .modal-bg {
+      position: fixed;
+      inset: 0;
+      background: rgba(6, 8, 13, 0.78);
+      backdrop-filter: blur(5px);
+      display: grid;
+      place-items: center;
+      padding: 18px;
+      z-index: 50;
+    }
+    .modal-bg[hidden] { display: none; }
+    .modal {
+      width: min(440px, 100%);
+      background: var(--panel);
+      border: 1px solid var(--line2);
+      border-radius: 20px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .modal h2 { margin: 0; font-size: 19px; font-weight: 800; color: var(--accent2); }
+    .modal p { margin: 0; font-size: 14px; line-height: 1.5; color: #d8e0ee; }
+    .modal .ok-btn {
+      margin-top: 6px;
+      border: 0;
+      border-radius: 12px;
+      min-height: 46px;
+      background: var(--accent);
+      color: var(--accent-dark);
+      font: inherit;
+      font-size: 15px;
+      font-weight: 800;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 3c2 0 3 1 3 3v9a4 4 0 0 0 4 4 4 4 0 0 0 4-4v-2"/>
+            <path d="M16 13h6"/>
+            <circle cx="12" cy="8" r="1" fill="currentColor"/>
+            <circle cx="12" cy="11.5" r="1" fill="currentColor"/>
+          </svg>
+        </div>
+        <div style="min-width:0">
+          <h1 id="appTitle">StikkoSax</h1>
+          <div class="brand-sub" id="appTagline">מה לוחצים בסקסופון בכל שיר</div>
+        </div>
+      </div>
+      <div class="top-actions">
+        <select id="langSel" class="icon-pill" aria-label="Language">
+          <option value="he">עב</option>
+          <option value="en">EN</option>
+          <option value="es">ES</option>
+          <option value="pt">PT</option>
+        </select>
+        <button id="helpBtn" class="icon-pill" type="button" aria-label="Help">?</button>
+      </div>
+    </header>
+
+    <!-- Saxophone Transposition Switcher -->
+    <div class="sax-bar" role="group" aria-label="Saxophone type">
+      <button type="button" data-sax="alto" aria-pressed="true" id="saxAltoBtn">אלט Eb</button>
+      <button type="button" data-sax="tenor" aria-pressed="false" id="saxTenorBtn">טנור Bb</button>
+      <button type="button" data-sax="soprano" aria-pressed="false" id="saxSopranoBtn">סופרן Bb</button>
+      <button type="button" data-sax="baritone" aria-pressed="false" id="saxBariBtn">בריטון Eb</button>
+    </div>
+
+    <!-- Main Visual Stage -->
+    <section class="stage">
+      <!-- Look-ahead Scrolling Staff -->
+      <div class="staff-wrap">
+        <canvas id="notationCanvas"></canvas>
+        <div class="staff-tools">
+          <button type="button" id="staffToggleBtn" class="mini-chip" aria-pressed="true">חמשה</button>
+          <button type="button" id="explorerToggleBtn" class="mini-chip" aria-pressed="true">לוח תווים</button>
+        </div>
+      </div>
+
+      <!-- Saxophone SVG + Active Note Panel -->
+      <div class="stage-main">
+        <div class="sax-holder" id="saxDiagram"></div>
+
+        <div class="note-panel">
+          <div class="note-card">
+            <div class="note-kicker">
+              <span id="lblNowPlaying">התו עכשיו</span>
+              <span class="reg-tag" id="regTag" hidden></span>
+            </div>
+            <div class="note-big is-rest" id="noteBig">—</div>
+            <div class="note-sub" id="noteConcert"></div>
+
+            <div class="hand-list">
+              <div class="hand-row">
+                <span id="lblHandL">יד שמאל</span>
+                <strong id="keysLeft">—</strong>
+              </div>
+              <div class="hand-row">
+                <span id="lblHandR">יד ימין</span>
+                <strong id="keysRight">—</strong>
+              </div>
+            </div>
+
+            <button type="button" id="altBtn" class="alt-btn" hidden>
+              <span id="altLabel">אצבוע חלופי</span>
+              <span id="altCurrent">צד Bb</span>
+            </button>
+          </div>
+
+          <div class="next-card">
+            <span id="lblNextNote">התו הבא</span>
+            <strong id="nextNoteVal">—</strong>
+          </div>
+        </div>
+      </div>
+
+      <!-- Live Microphone Pitch Match / Wait-for-Me Bar -->
+      <div class="mic-bar" id="micBar" hidden>
+        <div class="mic-read">
+          <span class="mic-dot"></span>
+          <span id="lblMicHearing">נשמע עכשיו:</span>
+          <span class="mic-note" id="micNoteVal">—</span>
+          <span class="mic-cents" id="micCents"></span>
+        </div>
+        <label class="wait-toggle">
+          <input type="checkbox" id="waitModeChk">
+          <span id="lblWaitMode">מחכה לתו</span>
+        </label>
+      </div>
+
+      <!-- Interactive Chromatic Note Explorer Strip -->
+      <div class="explorer" id="explorerWrap">
+        <div class="note-strip" id="noteStrip"></div>
+      </div>
+
+      <!-- Processing Overlay -->
+      <div class="overlay" id="procOverlay" hidden>
+        <div class="spinner"></div>
+        <div id="procText" style="font-weight:700;font-size:15px">מזהה את המלודיה בשיר…</div>
+        <div class="ov-bar"><i id="procBar"></i></div>
+        <button type="button" class="ov-cancel" id="procCancelBtn">ביטול</button>
+      </div>
+
+      <!-- Recording Overlay -->
+      <div class="overlay" id="recOverlay" hidden>
+        <div class="rec-head"><span class="rec-dot"></span><span id="lblRecTitle">מקליט שיר מהמיקרופון…</span></div>
+        <div class="rec-time" id="recTime">0:00</div>
+        <div class="rec-meter"><i id="recMeterBar"></i></div>
+        <div id="lblRecHint" style="font-size:13.5px;color:var(--muted);max-width:280px"></div>
+        <button type="button" class="rec-stop" id="recStopBtn">סיום והתחלת זיהוי</button>
+      </div>
+    </section>
+
+    <!-- Song Meta & Smart Controls -->
+    <div class="song-meta">
+      <div class="song-title-wrap">
+        <span id="songTitle">—</span>
+        <span id="songStats"></span>
+      </div>
+      <div class="song-chips">
+        <button type="button" id="octaveBtn" class="chip-btn">אוקטבה: אוטו׳</button>
+        <button type="button" id="extractModeBtn" class="chip-btn" hidden>מצב: שירה / מלודיה</button>
+        <select id="midiTrackSel" class="chip-btn" hidden aria-label="MIDI Track"></select>
+      </div>
+    </div>
+
+    <!-- Timeline Scrubber -->
+    <div class="progress">
+      <span id="timeCur">0:00</span>
+      <div class="seek-wrap">
+        <div id="loopBand" hidden></div>
+        <input type="range" id="seekRange" min="0" max="100" step="0.01" value="0" aria-label="Seek">
+      </div>
+      <span id="timeDur">0:00</span>
+    </div>
+
+    <!-- Transport Controls -->
+    <div class="transport">
+      <button type="button" class="round" id="backBtn" aria-label="Back 5 seconds">
+        <svg viewBox="0 0 24 24"><path d="M12 5V2L7 6l5 4V7c3.3 0 6 2.7 6 6s-2.7 6-6 6-6-2.7-6-6H4c0 4.4 3.6 8 8 8s8-3.6 8-8-3.6-8-8-8z"/></svg>
+      </button>
+      <button type="button" class="round big" id="playBtn" aria-label="Play / Pause">
+        <svg id="playIcon" viewBox="0 0 24 24"><path d="M8 5.14v14l11-7-11-7z"/></svg>
+      </button>
+      <button type="button" class="round" id="restartBtn" aria-label="Restart">
+        <svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
+      </button>
+    </div>
+
+    <!-- Practice Row -->
+    <div class="practice-row">
+      <button type="button" class="pbtn" id="speedBtn">
+        <span id="lblSpeed">מהירות</span>
+        <b id="speedVal">1×</b>
+      </button>
+      <button type="button" class="pbtn" id="loopBtn" aria-pressed="false">
+        <span id="loopLabel">לופ</span>
+      </button>
+      <button type="button" class="pbtn" id="micMatchBtn" aria-pressed="false">
+        <span id="micMatchLabel">האזן לי</span>
+      </button>
+    </div>
+
+    <!-- Listening Mode -->
+    <div class="listen-bar" role="group" aria-label="Listening mode">
+      <button type="button" data-listen="full" aria-pressed="true" id="listenFullBtn">שיר מלא</button>
+      <button type="button" data-listen="sax" aria-pressed="false" id="listenSaxBtn">רק סקסופון</button>
+      <button type="button" data-listen="backing" aria-pressed="false" id="listenBackBtn">פלייבק</button>
+    </div>
+
+    <!-- Load Song & Record Actions -->
+    <div class="actions-grid">
+      <label class="cta-file">
+        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9 18V5l12-2v13"/>
+          <circle cx="6" cy="18" r="3"/>
+          <circle cx="18" cy="16" r="3"/>
+        </svg>
+        <span id="lblChooseFile">בחר שיר, וידאו או MIDI</span>
+        <input type="file" id="fileInput" accept="audio/*,video/*,.mid,.midi">
+      </label>
+      <button type="button" class="cta-rec" id="recordBtn">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
+          <path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2z"/>
+        </svg>
+        <span id="lblRecordMic">הקלט שיר מהמיקרופון</span>
+      </button>
+    </div>
+
+    <!-- Built-in Demo Songs -->
+    <div class="strip-section">
+      <div class="strip-head"><span id="lblDemosTitle">שירי דוגמה</span></div>
+      <div class="pill-strip" id="demoList"></div>
+    </div>
+
+    <!-- Saved My Songs (IndexedDB) -->
+    <div class="strip-section" id="mySongsSec" hidden>
+      <div class="strip-head">
+        <span id="lblMySongs">השירים שלי</span>
+        <small id="lblMySongsNote">נפתחים מיד בלי לנתח שוב</small>
+      </div>
+      <div class="pill-strip" id="mySongsList"></div>
+    </div>
+
+    <!-- Bluetooth Sync Offset -->
+    <div class="sync-card">
+      <div class="sync-row">
+        <div>
+          <span id="lblSync">סנכרון (בלוטות׳)</span>
+          <span class="sync-val" id="syncVal">0 ms</span>
+        </div>
+        <button type="button" class="sync-reset" id="syncResetBtn">איפוס</button>
+      </div>
+      <input type="range" id="syncRange" min="-200" max="200" step="5" value="0" aria-label="Bluetooth sync offset">
+      <div class="sync-hint" id="lblSyncHint">הזז ימינה אם התצוגה מקדימה את האוזניות</div>
+    </div>
+  </div>
+
+  <!-- Help Modal -->
+  <div class="modal-bg" id="helpModal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
+      <h2 id="helpTitle">איך מנגנים עם StikkoSax</h2>
+      <p id="help1"></p>
+      <p id="help2"></p>
+      <p id="help3"></p>
+      <p id="help4"></p>
+      <button type="button" class="ok-btn" id="helpOkBtn">יאללה, מנגנים</button>
+    </div>
+  </div>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <script src="i18n.js"></script>
+  <script src="sax-fingerings.js"></script>
+  <script src="sax-svg.js"></script>
+  <script src="notation.js"></script>
+  <script src="midi.js"></script>
+  <script src="melody-worker.js"></script>
+  <script src="audio-synth.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

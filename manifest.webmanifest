@@ -1,0 +1,11 @@
+{
+  "name": "StikkoSax — Saxophone Visualizer",
+  "short_name": "StikkoSax",
+  "description": "See what saxophone keys to press for any song, with automatic Alto/Tenor transposition and scrolling notation.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#0d1017",
+  "theme_color": "#0d1017",
+  "orientation": "portrait",
+  "icons": []
+}
