@@ -327,13 +327,17 @@
   }
 
   // models: { pitch, lead? } onnxruntime sessions. onProgress: 0..100
+  // Returns { notes, voice }: voice is the singer alone at sampleRate, or null when nobody sings.
   async function extract(ort, models, left, right, sampleRate, mode, onProgress) {
-    let mono = null, opt = SEARCH.clean, base = 5;
+    let mono = null, singer = null, opt = SEARCH.clean, base = 5;
     if (mode === 'vocal' && models.lead) {
       const l = resample(left, sampleRate, SEP_SR);
       const r = right ? resample(right, sampleRate, SEP_SR) : l;
       const voice = await separate(ort, models.lead, l, r, (p) => onProgress(5 + 65 * p));
-      if (voicePresence(voice, l, r) > 0.1) mono = resample(voice, SEP_SR, SR);
+      if (voicePresence(voice, l, r) > 0.1) {
+        mono = resample(voice, SEP_SR, SR);
+        singer = resample(voice, SEP_SR, sampleRate);
+      }
       base = 70;
     }
     if (!mono) { // no singer (or no separator): look for the top voice in the full mix
@@ -344,7 +348,7 @@
     const probs = await noteProbabilities(ort, models.pitch, mono, (p) => onProgress(base + (92 - base) * p));
     const loud = harmonicLoudness(mono, probs.T);
     const notes = absorbSlides(foldStrayOctaves(findMelody(probs, loud, opt)), 0.12);
-    return addDynamics(notes, loud, probs.T);
+    return { notes: addDynamics(notes, loud, probs.T), voice: singer };
   }
 
   root.MELODY_NET = { extract, separate, resample, noteProbabilities, harmonicLoudness, findMelody, foldStrayOctaves, absorbSlides, SEARCH };

@@ -239,7 +239,8 @@
   }
 
   // Play a real recorded saxophone note.
-  // opts: { legato: slurred from the previous note, dyn: 0..1 how hard it is blown }
+  // opts: { legato: slurred from the previous note, dyn: 0..1 how hard it is blown,
+  //         tune: pitch ratio, to stay in tune with a recording that is slowed down }
   function playSaxNote(concertMidi, startTime, duration, volume, saxType, opts) {
     const ctx = getCtx();
     const now = startTime != null ? Math.max(ctx.currentTime, startTime) : ctx.currentTime;
@@ -276,7 +277,7 @@
     const legato = Boolean(opts && opts.legato && slurFrom);
     const src = ctx.createBufferSource();
     src.buffer = sample.buffer;
-    const rate = Math.pow(2, (concertMidi - sample.baseMidi) / 12);
+    const rate = Math.pow(2, (concertMidi - sample.baseMidi) / 12) * ((opts && opts.tune) || 1);
     if (legato) {
       // The pitch bends into place as the fingers move
       const dir = slurFrom.midi < concertMidi ? -1 : 1;

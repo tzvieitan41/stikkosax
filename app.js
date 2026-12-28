@@ -6,8 +6,8 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '0.3.2';
-  const MELODY_VERSION = 5; // raise when the melody engine changes: saved songs are analysed again
+  const APP_VERSION = '0.4.0';
+  const MELODY_VERSION = 6; // raise when the melody engine changes: saved songs are analysed again
   const SPEEDS = [1.0, 0.85, 0.75, 0.6, 0.5];
   const OCTAVE_MODES = ['auto', 0, 12, -12];
 
@@ -15,7 +15,7 @@
 
   const state = {
     saxType: loadLS('saxType', 'alto'),
-    listenMode: 'full',       // 'full' | 'sax' | 'backing'
+    listenMode: 'full',       // 'full' | 'band' (sax instead of the singer) | 'sax' | 'backing'
     speedIdx: 0,
     syncMs: Number(loadLS('saxSync', 0)) || 0,
     showStaff: true,
@@ -34,7 +34,7 @@
     curTime: 0,               // Song timeline position (seconds)
     playStartCtxTime: 0,
     playStartSongTime: 0,
-    audioSrcNode: null,
+    audioSrcNodes: [],
     schedNextNoteIdx: 0,
     schedNextChordIdx: 0,
     schedTimer: 0,
@@ -285,6 +285,8 @@
 
     // Show extraction mode chip for audio songs; MIDI track selector for multi-track MIDI
     $('extractModeBtn').hidden = songObj.source !== 'audio';
+    $('listenBandBtn').hidden = !songObj.voiceBuffer;
+    if (!songObj.voiceBuffer && state.listenMode === 'band') setListenMode('full');
     const trackSel = $('midiTrackSel');
     if (songObj.source === 'midi' && songObj.midiTracks && songObj.midiTracks.length > 1) {
       trackSel.innerHTML = '';
@@ -330,7 +332,7 @@
     updatePlayIcon();
 
     // Ensure real saxophone & piano sample banks are decoded before scheduling the first note
-    const needsSax = state.song.source !== 'audio' || state.listenMode === 'sax';
+    const needsSax = state.song.source !== 'audio' || saxPlaysSong();
     const needsPiano = Boolean(state.song.chords) && state.listenMode !== 'sax';
     const waits = [];
     if (needsSax && !window.SAX_AUDIO.isBankReady(state.saxType)) {
@@ -344,7 +346,8 @@
       if (!state.playing) return; // User paused while loading
     }
 
-    state.playStartCtxTime = ctx.currentTime;
+    // A moment ahead, so that the song and the voice that cancels its singer start on the same sample
+    state.playStartCtxTime = ctx.currentTime + 0.03;
     state.playStartSongTime = state.curTime;
 
     // Start original audio buffer if audio song and not 'sax' only mode
@@ -366,25 +369,82 @@
     if (!state.song || state.song.source !== 'audio' || !state.song.audioBuffer) return;
     if (state.listenMode === 'sax') return; // Sax-only plays real sampled extracted melody
     const ctx = window.SAX_AUDIO.getCtx();
-    const src = ctx.createBufferSource();
-    src.buffer = state.song.audioBuffer;
-    src.playbackRate.value = currentSpeed();
-    const gain = ctx.createGain();
-    gain.gain.value = state.listenMode === 'full' ? 0.85 : 1.0;
-    src.connect(gain);
-    gain.connect(ctx.destination);
+    const out = ctx.createGain();
+    out.gain.value = state.listenMode === 'band' ? state.song.bandGain || 0.8 : 0.85;
+    out.connect(ctx.destination);
+    const play = (buffer, level) => {
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      src.playbackRate.value = currentSpeed();
+      const gain = ctx.createGain();
+      gain.gain.value = level;
+      src.connect(gain);
+      gain.connect(out);
+      try {
+        src.start(state.playStartCtxTime, Math.max(0, state.curTime));
+      } catch (_) {}
+      return src;
+    };
+    state.audioSrcNodes = [play(state.song.audioBuffer, 1)];
+    // The band without the singer: the same song plus the singer's voice upside down
+    if (state.song.voiceBuffer && state.listenMode !== 'full') {
+      state.audioSrcNodes.push(play(state.song.voiceBuffer, -1));
+    }
+  }
+
+  function setListenMode(mode) {
+    state.listenMode = mode;
+    document.querySelectorAll('.listen-bar button').forEach((b) =>
+      b.setAttribute('aria-pressed', String(b.dataset.listen === mode))
+    );
+  }
+
+  // Does the sampled sax play the melody of an audio song in this mode?
+  function saxPlaysSong() {
+    return state.listenMode === 'sax' || (state.listenMode === 'band' && Boolean(state.song.voiceBuffer));
+  }
+
+  // Turn the saved singer (16 bit, mono) into a buffer at the rate of the song, and find the
+  // level at which the band sits just under the sax.
+  async function attachVoice(song) {
+    if (!song.voiceBlob || !song.audioBuffer) return song;
     try {
-      src.start(0, Math.max(0, state.curTime));
-    } catch (_) {}
-    state.audioSrcNode = src;
+      const pcm = new Int16Array(await song.voiceBlob.arrayBuffer());
+      let voice = new Float32Array(pcm.length);
+      for (let i = 0; i < pcm.length; i++) voice[i] = pcm[i] / 32767;
+      const rate = song.audioBuffer.sampleRate;
+      if (song.voiceRate !== rate) voice = await resampleInWorker(voice, song.voiceRate, rate);
+      const buffer = window.SAX_AUDIO.getCtx().createBuffer(1, voice.length, rate);
+      buffer.getChannelData(0).set(voice);
+      const left = song.audioBuffer.getChannelData(0);
+      let sum = 0, count = 0;
+      for (let i = 0; i < Math.min(left.length, voice.length); i += 37) {
+        sum += (left[i] - voice[i]) * (left[i] - voice[i]);
+        count++;
+      }
+      song.bandGain = Math.max(0.35, Math.min(1.3, 0.12 / (Math.sqrt(sum / Math.max(1, count)) + 1e-4)));
+      song.voiceBuffer = buffer;
+    } catch (_) {
+      // Without the voice the song still plays as it is
+    }
+    return song;
+  }
+
+  function resampleInWorker(samples, from, to) {
+    return new Promise((resolve, reject) => {
+      const w = new Worker('melody-worker.js');
+      w.onmessage = (e) => { w.terminate(); resolve(e.data.result); };
+      w.onerror = (e) => { w.terminate(); reject(e); };
+      w.postMessage({ cmd: 'resample', samples, from, to }, [samples.buffer]);
+    });
   }
 
   function stopAudioBuffer() {
-    if (state.audioSrcNode) {
-      try { state.audioSrcNode.stop(); } catch (_) {}
-      try { state.audioSrcNode.disconnect(); } catch (_) {}
-      state.audioSrcNode = null;
+    for (const src of state.audioSrcNodes) {
+      try { src.stop(); } catch (_) {}
+      try { src.disconnect(); } catch (_) {}
     }
+    state.audioSrcNodes = [];
   }
 
   function pausePlayback() {
@@ -474,7 +534,7 @@
     // - For audio files: play sampled sax ONLY in 'sax' mode
     const playSampledSax =
       (state.song.source !== 'audio' && state.listenMode !== 'backing') ||
-      (state.song.source === 'audio' && state.listenMode === 'sax');
+      (state.song.source === 'audio' && saxPlaysSong());
 
     if (playSampledSax) {
       const notes = state.writtenNotes;
@@ -483,8 +543,10 @@
         if (n.t < nowSong - 0.05) continue;
         const whenCtx = state.playStartCtxTime + (n.t - state.playStartSongTime) / spd;
         const durCtx = Math.max(0.09, n.playDur / spd);
-        const vol = state.listenMode === 'sax' ? 0.30 : 0.27;
-        window.SAX_AUDIO.playSaxNote(n.soundMidi, whenCtx, durCtx, vol, state.saxType, n);
+        const vol = state.listenMode === 'sax' ? 0.30 : (state.listenMode === 'band' ? 0.23 : 0.27);
+        // A slowed recording also sounds lower; next to it the sax has to follow
+        const tune = state.song.source === 'audio' && state.listenMode === 'band' ? spd : 1;
+        window.SAX_AUDIO.playSaxNote(n.soundMidi, whenCtx, durCtx, vol, state.saxType, Object.assign({ tune }, n));
       }
     }
 
@@ -759,6 +821,8 @@
       // The classic engine is only a stopgap, so its songs get another chance later
       melodyVersion: /^net/.test(result.engine || '') ? MELODY_VERSION : 0,
       audioBlob: blob,
+      voiceBlob: result.voice ? new Blob([result.voice.buffer]) : null,
+      voiceRate: audioBuffer.sampleRate,
       savedAt: Date.now()
     };
 
@@ -767,7 +831,7 @@
     await refreshMySongs();
 
     // Attach decoded AudioBuffer in memory for instant playback
-    loadSong(Object.assign({}, songObj, { audioBuffer }), false);
+    loadSong(await attachVoice(Object.assign({}, songObj, { audioBuffer })), false);
     seekTo(resumeAt);
     startPlayback();
   }
@@ -1036,8 +1100,9 @@
           try {
             const arr = await s.audioBlob.arrayBuffer();
             const audioBuffer = await window.SAX_AUDIO.getCtx().decodeAudioData(arr.slice(0));
+            const ready = await attachVoice(Object.assign({}, s, { audioBuffer }));
             hideProcOverlay();
-            loadSong(Object.assign({}, s, { audioBuffer }), true);
+            loadSong(ready, true);
           } catch (_) {
             hideProcOverlay();
             loadSong(s, true);
@@ -1118,6 +1183,7 @@
     $('lblSpeed').textContent = t('speed');
     $('micMatchLabel').textContent = state.micActive ? t('micMatchOn') : t('micMatch');
     $('listenFullBtn').textContent = t('listenFull');
+    $('listenBandBtn').textContent = t('listenBand');
     $('listenSaxBtn').textContent = t('listenSax');
     $('listenBackBtn').textContent = t('listenBacking');
     $('lblChooseFile').textContent = t('chooseFile');
@@ -1283,11 +1349,7 @@
     // Listening mode buttons
     document.querySelectorAll('.listen-bar button').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const mode = btn.dataset.listen;
-        state.listenMode = mode;
-        document.querySelectorAll('.listen-bar button').forEach((b) =>
-          b.setAttribute('aria-pressed', String(b.dataset.listen === mode))
-        );
+        setListenMode(btn.dataset.listen);
         if (state.playing && state.song && state.song.source === 'audio') {
           const pos = getPlayheadSongTime();
           pausePlayback();

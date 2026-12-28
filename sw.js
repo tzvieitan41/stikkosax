@@ -1,5 +1,5 @@
 /* StikkoSax — Offline-capable Service Worker (Network-first for fresh updates, Cache fallback offline) */
-const CACHE = 'stikkosax-v0.3.2';
+const CACHE = 'stikkosax-v0.4.0';
 // Sounds, models and the wasm runtime: big, fetched on first use, kept across app updates.
 // Raise the number when one of these files changes.
 const BIG = 'stikkosax-big-1';

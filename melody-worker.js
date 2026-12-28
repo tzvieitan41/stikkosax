@@ -400,6 +400,12 @@
     return self.ort.InferenceSession.create(new Uint8Array(await res.arrayBuffer()), { executionProviders: ['wasm'] });
   }
 
+  function toInt16(x) {
+    const out = new Int16Array(x.length);
+    for (let i = 0; i < x.length; i++) out[i] = Math.max(-1, Math.min(1, x[i])) * 32767;
+    return out;
+  }
+
   async function extractWithNetwork(msg, onProgress) {
     importScripts('vendor/ort.wasm.min.js', 'melody-net.js');
     self.ort.env.wasm.wasmPaths = new URL('vendor/', self.location.href).href;
@@ -410,13 +416,14 @@
       try { models.lead = await openModel('models/lead.onnx'); } catch (_) {}
     }
     onProgress(5);
-    const notes = await self.MELODY_NET.extract(self.ort, models, msg.left, msg.right, msg.sampleRate,
+    const { notes, voice } = await self.MELODY_NET.extract(self.ort, models, msg.left, msg.right, msg.sampleRate,
       msg.mode === 'solo' ? 'solo' : 'vocal', onProgress);
     return {
       notes,
       bpm: estimateBpm(notes),
       duration: +(msg.left.length / msg.sampleRate).toFixed(3),
-      engine: models.lead ? 'net+lead' : 'net'
+      engine: models.lead ? 'net+lead' : 'net',
+      voice: voice && toInt16(voice)
     };
   }
 
@@ -424,6 +431,12 @@
   if (typeof self !== 'undefined' && typeof self.postMessage === 'function' && typeof window === 'undefined') {
     self.onmessage = async function (e) {
       const msg = e.data;
+      if (msg && msg.cmd === 'resample') { // a saved voice on a phone that now runs at another rate
+        importScripts('melody-net.js');
+        const out = self.MELODY_NET.resample(msg.samples, msg.from, msg.to);
+        self.postMessage({ type: 'done', result: out }, [out.buffer]);
+        return;
+      }
       if (!msg || msg.cmd !== 'extract') return;
       const onProgress = (pct) => self.postMessage({ type: 'progress', pct });
       try {
@@ -435,7 +448,7 @@
           result = extractMelody(msg.left, msg.right, msg.sampleRate, msg.mode, onProgress);
           result.engine = 'yin: ' + String(err && err.message || err);
         }
-        self.postMessage({ type: 'done', result });
+        self.postMessage({ type: 'done', result }, result.voice ? [result.voice.buffer] : []);
       } catch (err) {
         self.postMessage({ type: 'error', message: String(err && err.message || err) });
       }
