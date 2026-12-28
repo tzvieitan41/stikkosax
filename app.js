@@ -6,7 +6,8 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '0.2.0';
+  const APP_VERSION = '0.3.0';
+  const MELODY_VERSION = 3; // raise when the melody engine changes: saved songs are analysed again
   const SPEEDS = [1.0, 0.85, 0.75, 0.6, 0.5];
   const OCTAVE_MODES = ['auto', 0, 12, -12];
 
@@ -705,7 +706,7 @@
     }
   }
 
-  async function processAudioBlob(blob, title) {
+  async function processAudioBlob(blob, title, songId) {
     state.cancelAnalysis = false;
     showProcOverlay(window.I18N.t('decoding'), 5);
 
@@ -748,13 +749,15 @@
     }
 
     const songObj = {
-      id: 'audio-' + Date.now(),
+      id: songId || 'audio-' + Date.now(),
       title: title,
       source: 'audio',
       bpm: result.bpm,
       duration: Math.min(audioBuffer.duration, 600),
       concertNotes: result.notes || [],
       extractMode: state.extractMode,
+      // The classic engine is only a stopgap, so its songs get another chance later
+      melodyVersion: /^net/.test(result.engine || '') ? MELODY_VERSION : 0,
       audioBlob: blob,
       savedAt: Date.now()
     };
@@ -1021,7 +1024,12 @@
       openBtn.innerHTML = '<span class="nm">' + escapeHtml(s.title) + '</span><span class="mt">' +
         (s.source === 'midi' ? 'MIDI' : 'Audio') + ' · ' + s.concertNotes.length + ' ' + window.I18N.t('notesCount') + '</span>';
       openBtn.addEventListener('click', async () => {
-        if (s.source === 'audio' && s.audioBlob) {
+        if (s.source === 'audio' && s.audioBlob && (s.melodyVersion || 0) < MELODY_VERSION && navigator.onLine !== false) {
+          pausePlayback();
+          state.extractMode = s.extractMode || 'vocal';
+          $('extractModeBtn').textContent = window.I18N.t(state.extractMode === 'vocal' ? 'modeVocal' : 'modeSolo');
+          await processAudioBlob(s.audioBlob, s.title, s.id);
+        } else if (s.source === 'audio' && s.audioBlob) {
           showProcOverlay(window.I18N.t('decoding'), 45);
           try {
             const arr = await s.audioBlob.arrayBuffer();
@@ -1200,7 +1208,7 @@
       state.extractMode = state.extractMode === 'vocal' ? 'solo' : 'vocal';
       $('extractModeBtn').textContent = window.I18N.t(state.extractMode === 'vocal' ? 'modeVocal' : 'modeSolo');
       if (state.song && state.song.source === 'audio' && state.song.audioBlob) {
-        await processAudioBlob(state.song.audioBlob, state.song.title);
+        await processAudioBlob(state.song.audioBlob, state.song.title, state.song.id);
       }
     });
 

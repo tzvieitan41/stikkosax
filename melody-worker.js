@@ -393,19 +393,48 @@
   // Export for direct inline use (fallback/preview)
   root.MELODY_ENGINE = { extractMelody };
 
+  // Load a big file, preferring the copy the Service Worker already keeps
+  async function openModel(url) {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(url + ' ' + res.status);
+    return self.ort.InferenceSession.create(new Uint8Array(await res.arrayBuffer()), { executionProviders: ['wasm'] });
+  }
+
+  async function extractWithNetwork(msg, onProgress) {
+    importScripts('vendor/ort.wasm.min.js', 'melody-net.js');
+    self.ort.env.wasm.wasmPaths = new URL('vendor/', self.location.href).href;
+    self.ort.env.wasm.numThreads = 1;
+    const models = { pitch: await openModel('models/basic-pitch.onnx') };
+    if (msg.mode !== 'solo') {
+      // Without the separator the melody search still works on the full mix, only less exactly
+      try { models.lead = await openModel('models/lead.onnx'); } catch (_) {}
+    }
+    onProgress(5);
+    const notes = await self.MELODY_NET.extract(self.ort, models, msg.left, msg.right, msg.sampleRate,
+      msg.mode === 'solo' ? 'solo' : 'vocal', onProgress);
+    return {
+      notes,
+      bpm: estimateBpm(notes),
+      duration: +(msg.left.length / msg.sampleRate).toFixed(3),
+      engine: models.lead ? 'net+lead' : 'net'
+    };
+  }
+
   // Web Worker message handler
   if (typeof self !== 'undefined' && typeof self.postMessage === 'function' && typeof window === 'undefined') {
-    self.onmessage = function (e) {
+    self.onmessage = async function (e) {
       const msg = e.data;
       if (!msg || msg.cmd !== 'extract') return;
+      const onProgress = (pct) => self.postMessage({ type: 'progress', pct });
       try {
-        const result = extractMelody(
-          msg.left,
-          msg.right,
-          msg.sampleRate,
-          msg.mode,
-          (pct) => self.postMessage({ type: 'progress', pct })
-        );
+        let result;
+        try {
+          result = await extractWithNetwork(msg, onProgress);
+        } catch (err) {
+          // Old phone or first use without internet: the classic YIN engine needs no model
+          result = extractMelody(msg.left, msg.right, msg.sampleRate, msg.mode, onProgress);
+          result.engine = 'yin: ' + String(err && err.message || err);
+        }
         self.postMessage({ type: 'done', result });
       } catch (err) {
         self.postMessage({ type: 'error', message: String(err && err.message || err) });

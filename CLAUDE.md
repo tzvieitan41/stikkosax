@@ -17,9 +17,11 @@ StikkoSax היא אפליקציית ווב (PWA) בעברית, באנגלית, �
 - `sax-fingerings.js`: טבלת אצבועים מלאה (`Bb3`–`F#6`), אצבועים חלופיים (Side/Bis/1+1 Bb, Side C, Front F), וטרנספוזיציה + התאמת אוקטבה אוטומטית.
 - `sax-svg.js`: דיאגרמת SVG אינטראקטיבית של 22 מקשי הסקסופון (זהב למקשים פעילים + תכלת מקווקו למקשי התו הבא).
 - `notation.js`: פס חמשה נגלל ב-60fps (Canvas) עם קווי עזר, שמות תווים והקשה לדילוג בזמן.
-- `melody-worker.js`: מנוע זיהוי מלודיה מקומי ב-Web Worker (הדגשת ערוץ מרכזי לשירה / מצב סולו, פילטר Bandpass, YIN, החלקת אוקטבות וחלוקה לתווים).
+- `melody-worker.js`: ה-Web Worker של זיהוי המלודיה. מפעיל את `melody-net.js`, ואם המודלים לא נטענים חוזר למנוע YIN הישן.
+- `melody-net.js`: המנוע הראשי. מפריד את השירה (Open-Unmix, `models/lead.onnx`), מזהה תווים (Basic Pitch, `models/basic-pitch.onnx`) ומוצא קו מלודיה אחד (Viterbi). בשיר בלי זמר (`voicePresence`) מחפש את הקול העליון בשיר המלא. כשהמנוע משתנה מעלים את `MELODY_VERSION` ב-`app.js`, ואז שירים שמורים מנותחים מחדש.
+- `vendor/`: onnxruntime-web, הספרייה החיצונית היחידה. `models/`, `vendor/` ו-`sounds/` נשמרים במטמון `BIG` ב-`sw.js`; כשקובץ שם משתנה מעלים את המספר שלו.
 - `midi.js`: מפענח MIDI (`.mid`) בלי ספריות חיצוניות, עם בחירה אוטומטית של ערוץ המלודיה.
-- `audio-synth.js`: מנוע שמע מדגימות אמיתיות (MTG Solo Saxophones ב-CC BY 4.0 לאלט/טנור/סופרן/בריטון + פסנתר כנף Steinway B מ-VCSL ב-CC0 לליווי, כולל Reverb חם ו-Legato), 4 שירי דוגמה וזיהוי גובה צליל חי מהמיקרופון.
-- `sounds/` ו-`tools/fetch_samples.py` ו-`CREDITS.md`: בנק הדגימות האמיתיות (12 MP3 לכל סקסופון + 8 לפסנתר, נטענות לפי דרישה ונשמרות במטמון ה-Service Worker).
+- `audio-synth.js`: מנוע שמע מדגימות אמיתיות (MTG Solo Saxophones ב-CC BY 4.0 לאלט/טנור/סופרן/בריטון + פסנתר כנף Steinway B מ-VCSL ב-CC0 לליווי, כולל Reverb חם ו-Legato), 4 שירי דוגמה וזיהוי גובה צליל חי מהמיקרופון. `phrase()` קובע לגאטו, אורך ועוצמה לכל תו; הסקס מנגן את `soundMidi`, הצליל של האצבוע שעל המסך.
+- `sounds/`, `tools/build_sax_bank.py`, `tools/fetch_samples.py` ו-`CREDITS.md`: בנק הדגימות. לכל סקסופון `f<midi>` (חזק, כל חצי טון) ו-`p<midi>` (רך, כל טון), ו-8 דגימות פסנתר. נטענות לפי דרישה.
 - `i18n.js`: תרגומים ב-4 שפות.
 - `sw.js` ו-`manifest.webmanifest`: PWA ועבודה אופליין.
