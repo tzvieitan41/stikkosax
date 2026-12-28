@@ -172,6 +172,39 @@
     return { writtenMidi: m, octaveShift };
   }
 
+  // Fit a melody to the range without breaking its shape: notes that are too high or too low
+  // move by an octave together with the notes around them, and the change of octave happens
+  // at a breath where possible. Returns the written MIDI of every note.
+  function fitToRange(notes, saxTypeId, shift) {
+    const moves = [0, -12, 12, -24, 24, -36, 36];
+    const raw = notes.map((n) => concertToWritten(n.midi, saxTypeId, shift));
+    let cost = moves.map(() => 0);
+    const back = [];
+    for (let i = 0; i < raw.length; i++) {
+      const gap = i ? notes[i].t - (notes[i - 1].t + notes[i - 1].dur) : 9;
+      const change = gap > 0.4 ? 0.3 : (gap > 0.15 ? 1.5 : 5);
+      let best = 0;
+      for (let s = 1; s < moves.length; s++) if (cost[s] < cost[best]) best = s;
+      const from = [];
+      cost = moves.map((move, s) => {
+        const stay = cost[s] <= cost[best] + change;
+        from.push(stay ? s : best);
+        const w = raw[i] + move;
+        const misfit = w < MIN_WRITTEN || w > MAX_WRITTEN ? 1e6 : Math.abs(move) / 12 * 0.2;
+        return (stay ? cost[s] : cost[best] + change) + misfit;
+      });
+      back.push(from);
+    }
+    let s = 0;
+    for (let k = 1; k < moves.length; k++) if (cost[k] < cost[s]) s = k;
+    const out = new Array(raw.length);
+    for (let i = raw.length - 1; i >= 0; i--) {
+      out[i] = foldToRange(raw[i] + moves[s]).writtenMidi;
+      s = back[i][s];
+    }
+    return out;
+  }
+
   // Choose the best global octave shift (in semitones: -24, -12, 0, +12, +24)
   // so the maximum number of melody notes fall naturally inside [58..90],
   // preferring the sweet middle register (62..83, D4..B5).
@@ -262,6 +295,7 @@
     concertToWritten,
     writtenToConcert,
     foldToRange,
+    fitToRange,
     computeBestOctaveShift,
     getFingering,
     describeKeys

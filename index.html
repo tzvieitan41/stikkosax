@@ -229,11 +229,11 @@
       user-select: none;
       direction: ltr;
     }
+    /* No letter-spacing on SVG text: Safari then draws Hebrew back to front */
     .sax-zone-lbl {
       font-size: 10px;
       font-weight: 700;
       fill: rgba(143, 155, 179, 0.65);
-      letter-spacing: 0.04em;
     }
     .sax-key rect, .sax-key circle, .sax-key ellipse {
       fill: url(#keyPearl);
@@ -278,7 +278,7 @@
     }
 
     .sax-open-badge { transition: opacity 0.12s ease; pointer-events: none; }
-    .sax-open-txt { font-size: 11px; font-weight: 800; fill: var(--accent2); letter-spacing: 0.05em; }
+    .sax-open-txt { font-size: 11px; font-weight: 800; fill: var(--accent2); }
 
     /* Right-hand Note Info Column */
     .note-panel {

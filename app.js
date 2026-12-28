@@ -6,8 +6,8 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '0.3.1';
-  const MELODY_VERSION = 4; // raise when the melody engine changes: saved songs are analysed again
+  const APP_VERSION = '0.3.2';
+  const MELODY_VERSION = 5; // raise when the melody engine changes: saved songs are analysed again
   const SPEEDS = [1.0, 0.85, 0.75, 0.6, 0.5];
   const OCTAVE_MODES = ['auto', 0, 12, -12];
 
@@ -226,18 +226,15 @@
       : mode;
     state.appliedOctaveShift = shift;
 
-    state.writtenNotes = state.song.concertNotes.map((n) => {
-      const rawWritten = window.SAX.concertToWritten(n.midi, state.saxType, shift);
-      const folded = window.SAX.foldToRange(rawWritten);
+    const written = window.SAX.fitToRange(state.song.concertNotes, state.saxType, shift);
+    state.writtenNotes = state.song.concertNotes.map((n, i) => {
       return {
         t: n.t,
         dur: n.dur,
-        concertMidi: n.midi,
-        writtenMidi: folded.writtenMidi,
-        rawWrittenMidi: rawWritten,
-        vel: state.song.source === 'midi' ? n.vel : null,
+        writtenMidi: written[i],
+        vel: n.vel,
         // What the sax really sounds for the fingering on screen
-        soundMidi: window.SAX.writtenToConcert(folded.writtenMidi, state.saxType)
+        soundMidi: window.SAX.writtenToConcert(written[i], state.saxType)
       };
     });
     window.SAX_AUDIO.phrase(state.writtenNotes);
@@ -575,7 +572,7 @@
       }
       if (activeIdx >= 0) {
         activeWritten = state.writtenNotes[activeIdx].writtenMidi;
-        activeConcert = state.writtenNotes[activeIdx].concertMidi;
+        activeConcert = state.writtenNotes[activeIdx].soundMidi;
       }
       const nextIdx = findNextNoteIndex(state.writtenNotes, visTime, activeIdx);
       if (nextIdx >= 0) {

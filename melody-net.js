@@ -268,6 +268,45 @@
     });
   }
 
+  // A very short note that leads straight into (or out of) a neighbour a step away is the voice
+  // sliding between pitches. On the saxophone that would be a wrong note, so the neighbour takes it.
+  function absorbSlides(notes, maxDur) {
+    const out = notes.map((n) => Object.assign({}, n));
+    for (let i = 0; i < out.length; i++) {
+      const n = out[i];
+      if (n.dur >= maxDur) continue;
+      const prev = out[i - 1], next = out[i + 1];
+      const toPrev = prev && n.t - (prev.t + prev.dur) < 0.03 ? Math.abs(n.midi - prev.midi) : 99;
+      const toNext = next && next.t - (n.t + n.dur) < 0.03 ? Math.abs(n.midi - next.midi) : 99;
+      if (Math.min(toPrev, toNext) > 2) continue;
+      if (toNext <= toPrev) {
+        next.dur = +(next.t + next.dur - n.t).toFixed(3);
+        next.t = n.t;
+      } else {
+        prev.dur = +(n.t + n.dur - prev.t).toFixed(3);
+      }
+      out.splice(i--, 1);
+    }
+    return out;
+  }
+
+  // How hard each note was sung, 0..1, so the saxophone can follow the singer's dynamics
+  function addDynamics(notes, loud, T) {
+    const level = notes.map((n) => {
+      const a = Math.floor(n.t * SR / HOP), b = Math.min(T, Math.ceil((n.t + n.dur) * SR / HOP));
+      let sum = 0;
+      for (let t = a; t < b; t++) {
+        let m = 0;
+        for (let k = 0; k < K; k++) m = Math.max(m, loud[t * K + k]);
+        sum += m;
+      }
+      return 20 * Math.log10(sum / Math.max(1, b - a) + 1e-6);
+    });
+    const ref = level.slice().sort((a, b) => a - b)[Math.floor(level.length * 0.85)];
+    notes.forEach((n, i) => { n.vel = +Math.max(0.3, Math.min(1, 0.85 + (level[i] - ref) * 0.035)).toFixed(2); });
+    return notes;
+  }
+
   // Share of the song in which the separated voice carries real weight.
   // Measured: 0-0.02 without a singer, 0.57 and up with one.
   function voicePresence(voice, left, right) {
@@ -303,8 +342,10 @@
       if (mode === 'vocal') opt = SEARCH.band;
     }
     const probs = await noteProbabilities(ort, models.pitch, mono, (p) => onProgress(base + (92 - base) * p));
-    return foldStrayOctaves(findMelody(probs, harmonicLoudness(mono, probs.T), opt));
+    const loud = harmonicLoudness(mono, probs.T);
+    const notes = absorbSlides(foldStrayOctaves(findMelody(probs, loud, opt)), 0.12);
+    return addDynamics(notes, loud, probs.T);
   }
 
-  root.MELODY_NET = { extract, separate, resample, noteProbabilities, harmonicLoudness, findMelody, foldStrayOctaves, SEARCH };
+  root.MELODY_NET = { extract, separate, resample, noteProbabilities, harmonicLoudness, findMelody, foldStrayOctaves, absorbSlides, SEARCH };
 })(typeof self !== 'undefined' ? self : globalThis);
