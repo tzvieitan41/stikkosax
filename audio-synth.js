@@ -2,18 +2,25 @@
  * Uses studio-recorded open-licensed samples:
  *   - Alto, Tenor, Soprano & Baritone Saxophones: MTG Solo Saxophones (CC BY 4.0)
  *   - Demo Accompaniment Piano: Versilian VCSL Steinway B Grand Piano (CC0 1.0)
- * Includes warm room reverb, soft limiter, monophonic sax legato, lazy per-sax bank loading,
+ * Includes warm room reverb, soft limiter, slurred phrasing, two blowing strengths, vibrato,
+ * click-free sustain loops, lazy per-sax bank loading,
  * 4 curated demo songs, and real-time microphone pitch detection.
  */
 (function (root) {
   'use strict';
 
+  // f = loud layer (every semitone), p = soft layer (every second semitone), m = piano
+  const span = (layer, from, to, step) => {
+    const out = [];
+    for (let m = from; m <= to; m += step) out.push(layer + m);
+    return out;
+  };
   const SAMPLE_BANKS = {
-    alto:     [49, 52, 55, 58, 61, 64, 67, 70, 73, 76, 79, 81],
-    tenor:    [44, 47, 50, 53, 56, 59, 62, 65, 68, 71, 74, 76],
-    soprano:  [56, 59, 62, 65, 68, 71, 74, 77, 80, 83, 86, 88],
-    baritone: [37, 40, 43, 46, 49, 52, 55, 58, 61, 64, 67, 69],
-    piano:    [36, 40, 44, 48, 52, 56, 60, 64]
+    alto:     span('f', 49, 81, 1).concat(span('p', 49, 81, 2)),
+    tenor:    span('f', 44, 76, 1).concat(span('p', 44, 76, 2)),
+    soprano:  span('f', 56, 88, 1).concat(span('p', 56, 88, 2)),
+    baritone: span('f', 36, 69, 1).concat(span('p', 36, 68, 2)),
+    piano:    span('m', 36, 64, 4)
   };
 
   let audioCtx = null;
@@ -21,7 +28,7 @@
   let masterWet = null;
   let masterOut = null;
 
-  // bankName -> Map(midi -> AudioBuffer)
+  // bankName -> Map(sample id -> { buffer, loopStart, loopEnd })
   const decodedBanks = {};
   // bankName -> Promise
   const loadingBanks = {};
@@ -97,47 +104,115 @@
 
     const ctx = getCtx();
     if (!decodedBanks[name]) decodedBanks[name] = new Map();
-    const midis = SAMPLE_BANKS[name];
+    // Decoded saxes are ~30 MB each, so only the one in use stays in memory
+    if (name !== 'piano') {
+      for (const other of Object.keys(decodedBanks)) {
+        if (other !== name && other !== 'piano' && !loadingBanks[other]) delete decodedBanks[other];
+      }
+    }
+    const bank = decodedBanks[name];
 
     loadingBanks[name] = Promise.all(
-      midis.map(async (m) => {
-        if (decodedBanks[name].has(m)) return;
+      SAMPLE_BANKS[name].map(async (id) => {
+        if (bank.has(id)) return;
         try {
-          const res = await fetch('sounds/' + name + '/m' + m + '.mp3');
+          const res = await fetch('sounds/' + name + '/' + id + '.mp3');
           if (!res.ok) return;
-          const arr = await res.arrayBuffer();
-          const buf = await ctx.decodeAudioData(arr);
-          decodedBanks[name].set(m, buf);
+          const buffer = await ctx.decodeAudioData(await res.arrayBuffer());
+          bank.set(id, name === 'piano' ? { buffer } : bakeLoop(ctx, buffer, Number(id.slice(1))));
         } catch (_) {
-          // Offline / decode failure handled gracefully by fallback
+          // Offline / decode failure: a neighbouring sample covers for this one
         }
       })
     ).then(() => {
-      return decodedBanks[name].size > 0;
+      delete loadingBanks[name]; // lets a later call fetch whatever failed
+      return bank.size > 0;
     });
 
     return loadingBanks[name];
   }
 
-  function isBankReady(bankName) {
-    const name = SAMPLE_BANKS[bankName] ? bankName : 'alto';
-    return Boolean(decodedBanks[name] && decodedBanks[name].size > 0);
+  // Make the steady part of a note loop without a click: find the loop length that lines up
+  // with the waveform, then crossfade the end of the loop into the audio before its start.
+  function bakeLoop(ctx, buffer, midi) {
+    const sr = buffer.sampleRate;
+    const x = buffer.getChannelData(0);
+    const fade = Math.floor(0.14 * sr);
+    let end = x.length - Math.floor(0.12 * sr);
+    const period = sr / (440 * Math.pow(2, (midi - 69) / 12));
+    const roughStart = Math.max(Math.floor(0.45 * sr), end - Math.floor(1.7 * sr));
+    if (end - roughStart < 0.4 * sr || roughStart < fade) return { buffer };
+
+    let start = roughStart, best = -Infinity;
+    for (let s = roughStart; s < roughStart + period * 6; s++) {
+      let xy = 0, xx = 1e-9, yy = 1e-9;
+      for (let i = 0; i < fade; i += 7) {
+        const u = x[end - fade + i], v = x[s - fade + i];
+        xy += u * v; xx += u * u; yy += v * v;
+      }
+      const c = xy / Math.sqrt(xx * yy);
+      if (c > best) { best = c; start = s; }
+    }
+    const rms = (at) => {
+      let e = 1e-9;
+      for (let i = at - fade; i < at; i++) e += x[i] * x[i];
+      return Math.sqrt(e / fade);
+    };
+    // The player gets a little softer over time; even that out inside the loop
+    const lift = Math.min(1.6, Math.max(0.7, rms(start) / rms(end)));
+    const src = x.slice(start - fade, start);
+    for (let i = start; i < end; i++) x[i] *= 1 + (lift - 1) * (i - start) / (end - start);
+    const corr = Math.max(0, best);
+    for (let i = 0; i < fade; i++) {
+      const w = (i + 1) / fade;
+      const norm = 1 / Math.sqrt(w * w + (1 - w) * (1 - w) + 2 * w * (1 - w) * corr);
+      const at = end - fade + i;
+      x[at] = (x[at] * (1 - w) + src[i] * w) * norm;
+    }
+    return { buffer, loopStart: start / sr, loopEnd: end / sr };
   }
 
-  function findNearestSample(bankName, targetMidi) {
-    const map = decodedBanks[bankName];
-    if (!map || !map.size) return null;
-    let bestMidi = -1;
+  function isBankReady(bankName) {
+    const name = SAMPLE_BANKS[bankName] ? bankName : 'alto';
+    return Boolean(decodedBanks[name] && decodedBanks[name].size > 0 && !loadingBanks[name]);
+  }
+
+  function findNearestSample(bankName, targetMidi, layer) {
+    const bank = decodedBanks[bankName];
+    if (!bank || !bank.size) return null;
+    let bestId = null;
     let bestDist = 999;
-    for (const m of map.keys()) {
-      const d = Math.abs(m - targetMidi);
+    for (const id of bank.keys()) {
+      // The other layer is used only when nothing in the wanted one is close
+      const d = Math.abs(Number(id.slice(1)) - targetMidi) + (id[0] === layer ? 0 : 4);
       if (d < bestDist) {
         bestDist = d;
-        bestMidi = m;
+        bestId = id;
       }
     }
-    if (bestMidi < 0) return null;
-    return { baseMidi: bestMidi, buffer: map.get(bestMidi) };
+    return Object.assign({ baseMidi: Number(bestId.slice(1)) }, bank.get(bestId));
+  }
+
+  // Decide how a player would phrase the line: which notes are slurred, how long each one
+  // really sounds, and how loud it is. Adds { legato, playDur, dyn } to every note.
+  function phrase(notes) {
+    let line = 0;
+    for (let i = 0; i < notes.length; i++) {
+      const n = notes[i], prev = notes[i - 1], next = notes[i + 1];
+      const gapIn = prev ? n.t - (prev.t + prev.dur) : 9;
+      const gapOut = next ? next.t - (n.t + n.dur) : 9;
+      line = gapIn > 0.25 ? 0 : line + 1;
+      n.legato = Boolean(prev) && gapIn < 0.13 && prev.soundMidi !== n.soundMidi && line % 8 !== 0;
+      n.playDur = gapOut < 0.13 && next.soundMidi !== n.soundMidi ? next.t - n.t : n.dur;
+      if (n.vel != null) {
+        n.dyn = Math.min(1, Math.max(0.15, n.vel));
+      } else {
+        // Lean into long and rising notes, ease off on short passing ones
+        const rise = prev && gapIn < 0.25 ? Math.max(-7, Math.min(7, n.soundMidi - prev.soundMidi)) : 0;
+        n.dyn = Math.min(1, Math.max(0.3, 0.62 + rise * 0.025 + Math.min(0.16, (n.dur - 0.3) * 0.16) + (line === 0 ? 0.06 : 0)));
+      }
+    }
+    return notes;
   }
 
   function pruneVoices(list, now) {
@@ -163,64 +238,96 @@
     }
   }
 
-  // Play a real recorded saxophone note (with automatic pitch-shift <= +-1 semitone from nearest sample)
-  function playSaxNote(concertMidi, startTime, duration, volume, saxType) {
+  // Play a real recorded saxophone note.
+  // opts: { legato: slurred from the previous note, dyn: 0..1 how hard it is blown }
+  function playSaxNote(concertMidi, startTime, duration, volume, saxType, opts) {
     const ctx = getCtx();
     const now = startTime != null ? Math.max(ctx.currentTime, startTime) : ctx.currentTime;
     const dur = Math.max(0.09, duration || 0.55);
     const bank = SAMPLE_BANKS[saxType] ? saxType : 'alto';
-    const sample = findNearestSample(bank, concertMidi) || findNearestSample('alto', concertMidi);
+    const dyn = opts && opts.dyn != null ? opts.dyn : 0.7;
+    const vol = volume != null ? volume : 0.26;
+    const sample = findNearestSample(bank, concertMidi, dyn < 0.5 ? 'p' : 'f');
 
-    // Kick off bank preload in background if not yet cached
     if (!isBankReady(bank)) preloadBank(bank);
 
-    // Monophonic overlap release: gently fade out any sax voice overlapping this new note
+    // One player, one note at a time: fade out whatever still sounds
     pruneVoices(activeSaxVoices, ctx.currentTime);
+    let slurFrom = null;
     for (const prev of activeSaxVoices) {
-      if (prev.startAt <= now && prev.endAt > now) {
+      if (prev.startAt < now && prev.endAt > now) {
+        if (prev.midi !== concertMidi) slurFrom = prev;
+        const fade = opts && opts.legato ? 0.05 : 0.03;
         try {
           prev.env.gain.cancelScheduledValues(now);
           prev.env.gain.setValueAtTime(prev.peakGain, now);
-          prev.env.gain.exponentialRampToValueAtTime(0.0001, now + 0.045);
-          prev.src.stop(now + 0.055);
-          prev.endAt = now + 0.055;
+          prev.env.gain.linearRampToValueAtTime(0, now + fade);
+          prev.src.stop(now + fade + 0.01);
+          prev.endAt = now + fade + 0.01;
         } catch (_) {}
       }
     }
 
-    if (sample && sample.buffer) {
-      const src = ctx.createBufferSource();
-      src.buffer = sample.buffer;
-      const semiDiff = concertMidi - sample.baseMidi;
-      src.playbackRate.setValueAtTime(Math.pow(2, semiDiff / 12), now);
-
-      // For long sustained notes (>2.1s), loop the steady middle section smoothly
-      const playableDur = sample.buffer.duration / Math.pow(2, semiDiff / 12);
-      if (dur > playableDur - 0.25 && sample.buffer.duration > 1.8) {
-        src.loop = true;
-        src.loopStart = 0.55;
-        src.loopEnd = Math.min(sample.buffer.duration - 0.35, 1.85);
-      }
-
-      // Warm presence gain (MTG samples have ~11dB headroom -> boost cleanly into master bus)
-      const peakGain = (volume != null ? volume : 0.26) * 5.2;
-      const env = ctx.createGain();
-      env.gain.setValueAtTime(0.0001, now);
-      env.gain.linearRampToValueAtTime(peakGain, now + 0.016);
-      env.gain.setValueAtTime(peakGain, now + Math.max(0.03, dur - 0.04));
-      env.gain.exponentialRampToValueAtTime(0.0001, now + dur + 0.075);
-
-      src.connect(env);
-      env.connect(masterOut);
-      src.start(now);
-      src.stop(now + dur + 0.09);
-
-      activeSaxVoices.push({ src, env, peakGain, startAt: now, endAt: now + dur + 0.09 });
+    if (!sample) {
+      playFallbackSynthSax(ctx, concertMidi, now, dur, vol);
       return;
     }
 
-    // Emergency fallback only during first ~200ms before samples finish decoding
-    playFallbackSynthSax(ctx, concertMidi, now, dur, volume != null ? volume : 0.22);
+    const legato = Boolean(opts && opts.legato && slurFrom);
+    const src = ctx.createBufferSource();
+    src.buffer = sample.buffer;
+    const rate = Math.pow(2, (concertMidi - sample.baseMidi) / 12);
+    if (legato) {
+      // The pitch bends into place as the fingers move
+      const dir = slurFrom.midi < concertMidi ? -1 : 1;
+      src.playbackRate.setValueAtTime(rate * Math.pow(2, dir * 0.35 / 12), now);
+      src.playbackRate.exponentialRampToValueAtTime(rate, now + 0.045);
+    } else {
+      src.playbackRate.setValueAtTime(rate, now);
+    }
+    if (sample.loopEnd) {
+      src.loop = true;
+      src.loopStart = sample.loopStart;
+      src.loopEnd = sample.loopEnd;
+    }
+
+    // Softer breath gives a darker tone, not only a quieter one
+    const tone = ctx.createBiquadFilter();
+    tone.type = 'lowpass';
+    tone.Q.value = 0.5;
+    tone.frequency.value = 3200 + 11000 * dyn * dyn;
+
+    const peakGain = vol * 5.2 * (0.55 + 0.6 * dyn);
+    const env = ctx.createGain();
+    const attack = legato ? 0.05 : 0.006;
+    const release = 0.09;
+    env.gain.setValueAtTime(0, now);
+    env.gain.linearRampToValueAtTime(peakGain, now + attack);
+    env.gain.setValueAtTime(peakGain, now + Math.max(attack, dur));
+    env.gain.linearRampToValueAtTime(0, now + Math.max(attack, dur) + release);
+    const endAt = now + Math.max(attack, dur) + release + 0.01;
+
+    // Held notes warm up into a gentle vibrato
+    if (dur > 0.55) {
+      const lfo = ctx.createOscillator();
+      const depth = ctx.createGain();
+      const from = now + 0.3;
+      lfo.frequency.value = 4.9 + Math.random() * 0.5;
+      depth.gain.setValueAtTime(0, from);
+      depth.gain.linearRampToValueAtTime(rate * 0.0055, from + 0.55); // ~ +-10 cents
+      lfo.connect(depth);
+      depth.connect(src.playbackRate);
+      lfo.start(from);
+      lfo.stop(endAt);
+    }
+
+    src.connect(tone);
+    tone.connect(env);
+    env.connect(masterOut);
+    // A slurred note skips the recorded tongue attack
+    src.start(now, legato ? 0.16 : 0);
+    src.stop(endAt);
+    activeSaxVoices.push({ src, env, peakGain, midi: concertMidi, startAt: now, endAt });
   }
 
   function playFallbackSynthSax(ctx, concertMidi, now, dur, vol) {
@@ -241,7 +348,7 @@
     env.connect(masterOut);
     osc.start(now);
     osc.stop(now + dur + 0.07);
-    activeSaxVoices.push({ src: osc, env, peakGain: vol * 0.7, startAt: now, endAt: now + dur + 0.07 });
+    activeSaxVoices.push({ src: osc, env, peakGain: vol * 0.7, midi: concertMidi, startAt: now, endAt: now + dur + 0.07 });
   }
 
   // Real Steinway B Grand Piano accompaniment chords for built-in demos
@@ -258,7 +365,7 @@
     midiNotes.forEach((m, idx) => {
       // Subtle pianist roll (0..12ms) makes chords sound organic and human
       const t0 = now + idx * 0.004;
-      const sample = hasPiano ? findNearestSample('piano', m) : null;
+      const sample = hasPiano ? findNearestSample('piano', m, 'm') : null;
 
       if (sample && sample.buffer) {
         const src = ctx.createBufferSource();
@@ -525,6 +632,7 @@
     preloadBank,
     isBankReady,
     stopAll,
+    phrase,
     playSaxNote,
     playBackingChord,
     DEMOS,

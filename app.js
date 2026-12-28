@@ -145,7 +145,7 @@
       // Replay current or previewed note using the real recorded saxophone for state.saxType
       const m = getDisplayedWrittenMidi();
       if (m != null) {
-        const concert = window.SAX.writtenToConcert(m, state.saxType, state.appliedOctaveShift);
+        const concert = window.SAX.writtenToConcert(m, state.saxType, 0);
         const playIt = () => window.SAX_AUDIO.playSaxNote(concert, null, 0.7, 0.28, state.saxType);
         if (window.SAX_AUDIO.isBankReady(state.saxType)) playIt();
         else window.SAX_AUDIO.preloadBank(state.saxType).then(playIt);
@@ -233,9 +233,13 @@
         dur: n.dur,
         concertMidi: n.midi,
         writtenMidi: folded.writtenMidi,
-        rawWrittenMidi: rawWritten
+        rawWrittenMidi: rawWritten,
+        vel: state.song.source === 'midi' ? n.vel : null,
+        // What the sax really sounds for the fingering on screen
+        soundMidi: window.SAX.writtenToConcert(folded.writtenMidi, state.saxType)
       };
     });
+    window.SAX_AUDIO.phrase(state.writtenNotes);
 
     updateOctaveChipText();
     renderFrame();
@@ -475,14 +479,14 @@
       (state.song.source === 'audio' && state.listenMode === 'sax');
 
     if (playSampledSax) {
-      const notes = state.song.concertNotes;
+      const notes = state.writtenNotes;
       while (state.schedNextNoteIdx < notes.length && notes[state.schedNextNoteIdx].t <= horizon) {
         const n = notes[state.schedNextNoteIdx++];
         if (n.t < nowSong - 0.05) continue;
         const whenCtx = state.playStartCtxTime + (n.t - state.playStartSongTime) / spd;
-        const durCtx = Math.max(0.09, n.dur / spd);
+        const durCtx = Math.max(0.09, n.playDur / spd);
         const vol = state.listenMode === 'sax' ? 0.30 : 0.27;
-        window.SAX_AUDIO.playSaxNote(n.midi, whenCtx, durCtx, vol, state.saxType);
+        window.SAX_AUDIO.playSaxNote(n.soundMidi, whenCtx, durCtx, vol, state.saxType, n);
       }
     }
 
