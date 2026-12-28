@@ -488,16 +488,16 @@
 
     /* Stage Overlays (Processing & Mic Recording) */
     .overlay {
-      position: absolute;
+      position: fixed; /* covers the controls too, so nothing plays meanwhile */
       inset: 0;
-      background: rgba(9, 12, 18, 0.90);
+      background: rgba(9, 12, 18, 0.94);
       backdrop-filter: blur(6px);
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
       gap: 12px;
-      z-index: 6;
+      z-index: 40;
       padding: 20px;
       text-align: center;
     }
@@ -970,6 +970,54 @@
       font-size: 15px;
       font-weight: 800;
       cursor: pointer;
+    }
+
+    /* === Phone on its side: diagram, staff and note on one screen, transport below === */
+    @media (orientation: landscape) and (max-height: 500px) {
+      body {
+        padding: 6px max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+      }
+      .wrap {
+        max-width: 900px;
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr);
+        grid-auto-flow: row dense;
+        align-items: center;
+        gap: 6px 14px;
+      }
+      .wrap > * { grid-column: 1 / -1; min-width: 0; }
+      .wrap > .stage, .wrap > .transport, .wrap > .progress { order: -1; }
+      .wrap > .transport { grid-column: 1; margin: 0; padding: 0; gap: 10px; }
+      .wrap > .progress { grid-column: 2; }
+      .transport .round { width: 38px; height: 38px; }
+      .transport .round.big { width: 46px; height: 46px; }
+      .stage {
+        direction: ltr;
+        height: max(170px, calc(100vh - 64px));
+        height: max(170px, calc(100dvh - 64px));
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr);
+        grid-template-rows: 38% minmax(0, 1fr) auto;
+        border-radius: 14px;
+      }
+      .stage-main { display: contents; }
+      .sax-holder { grid-column: 1; grid-row: 1 / -1; width: auto; height: 100%; min-height: 0; padding: 4px 10px; }
+      .sax-svg { width: auto; max-width: none; height: 100%; }
+      .staff-wrap { grid-column: 2; grid-row: 1; height: 100%; min-height: 0; }
+      .note-panel { grid-column: 2; grid-row: 2; flex-direction: row; align-items: stretch; min-height: 0; padding: 6px 8px; gap: 8px; }
+      html[dir="rtl"] .note-panel { direction: rtl; }
+      .note-card {
+        flex: 2; min-width: 0; min-height: 0; padding: 6px 12px; overflow: hidden;
+        display: grid; grid-template-columns: auto minmax(0, 1fr); align-content: center; gap: 1px 14px;
+      }
+      .note-kicker { grid-column: 1 / -1; }
+      .note-big, .note-sub { grid-column: 1; }
+      .note-big { white-space: nowrap; font-size: 27px; min-height: 0; }
+      .hand-list { grid-column: 2; grid-row: 2 / span 2; margin: 0; padding: 0; border: 0; align-self: center; }
+      .alt-btn { grid-column: 1 / -1; margin: 0; padding-block: 3px; min-height: 0; }
+      .next-card { flex: 1; flex-direction: column; justify-content: center; }
+      .mic-bar { grid-column: 2; grid-row: 3; }
+      .explorer, #explorerToggleBtn { display: none; }
     }
   </style>
 </head>

@@ -6,8 +6,8 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '0.3.0';
-  const MELODY_VERSION = 3; // raise when the melody engine changes: saved songs are analysed again
+  const APP_VERSION = '0.3.1';
+  const MELODY_VERSION = 4; // raise when the melody engine changes: saved songs are analysed again
   const SPEEDS = [1.0, 0.85, 0.75, 0.6, 0.5];
   const OCTAVE_MODES = ['auto', 0, 12, -12];
 
@@ -322,7 +322,7 @@
   }
 
   async function startPlayback() {
-    if (!state.song) return;
+    if (!state.song || !$('procOverlay').hidden) return;
     if (state.curTime >= state.song.duration - 0.05) state.curTime = 0;
     state.previewWrittenMidi = null;
     state.waitingForNoteIdx = -1;
@@ -707,6 +707,9 @@
   }
 
   async function processAudioBlob(blob, title, songId) {
+    pausePlayback();
+    // Analysing the open song again keeps the listener's place in it
+    const resumeAt = songId && state.song && state.song.id === songId ? state.curTime : 0;
     state.cancelAnalysis = false;
     showProcOverlay(window.I18N.t('decoding'), 5);
 
@@ -767,7 +770,9 @@
     await refreshMySongs();
 
     // Attach decoded AudioBuffer in memory for instant playback
-    loadSong(Object.assign({}, songObj, { audioBuffer }), true);
+    loadSong(Object.assign({}, songObj, { audioBuffer }), false);
+    seekTo(resumeAt);
+    startPlayback();
   }
 
   function runMelodyExtraction(left, right, sampleRate, mode) {
@@ -1310,6 +1315,10 @@
         state.worker = null;
       }
       hideProcOverlay();
+      if (state.song && state.song.source === 'audio') { // the open song keeps the notes it had
+        state.extractMode = state.song.extractMode || 'vocal';
+        $('extractModeBtn').textContent = window.I18N.t(state.extractMode === 'vocal' ? 'modeVocal' : 'modeSolo');
+      }
     });
 
     // Bluetooth sync slider

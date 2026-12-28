@@ -249,6 +249,25 @@
     return notes;
   }
 
+  // A note an octave away from everything around it is almost always an overtone, not the tune.
+  // Bring it back when an octave shift lands it among its neighbours.
+  function foldStrayOctaves(notes) {
+    const around = (i) => {
+      const near = [];
+      for (let j = Math.max(0, i - 4); j <= Math.min(notes.length - 1, i + 4); j++) {
+        if (j !== i && Math.abs(notes[j].t - notes[i].t) < 4) near.push(notes[j].midi);
+      }
+      near.sort((a, b) => a - b);
+      return near.length >= 4 ? near[near.length >> 1] : null;
+    };
+    return notes.map((n, i) => {
+      const mid = around(i);
+      if (mid == null || Math.abs(n.midi - mid) < 11) return n;
+      const midi = n.midi + (n.midi > mid ? -12 : 12);
+      return Math.abs(midi - mid) <= 5 ? Object.assign({}, n, { midi }) : n;
+    });
+  }
+
   // Share of the song in which the separated voice carries real weight.
   // Measured: 0-0.02 without a singer, 0.57 and up with one.
   function voicePresence(voice, left, right) {
@@ -284,8 +303,8 @@
       if (mode === 'vocal') opt = SEARCH.band;
     }
     const probs = await noteProbabilities(ort, models.pitch, mono, (p) => onProgress(base + (92 - base) * p));
-    return findMelody(probs, harmonicLoudness(mono, probs.T), opt);
+    return foldStrayOctaves(findMelody(probs, harmonicLoudness(mono, probs.T), opt));
   }
 
-  root.MELODY_NET = { extract, separate, resample, noteProbabilities, harmonicLoudness, findMelody, SEARCH };
+  root.MELODY_NET = { extract, separate, resample, noteProbabilities, harmonicLoudness, findMelody, foldStrayOctaves, SEARCH };
 })(typeof self !== 'undefined' ? self : globalThis);
