@@ -45,7 +45,9 @@
     let lastNotes = [];
     let lastLang = 'he';
     let lastShowStaff = true;
-    const pxPerSec = opts.pxPerSec || 125;
+    let lastSelected = -1;
+    let boxes = []; // where the notes were drawn, for taps
+    let pxPerSec = opts.pxPerSec || 125;
 
     function resize() {
       const rect = canvas.getBoundingClientRect();
@@ -57,11 +59,14 @@
       canvas.height = Math.round(height * dpr);
     }
 
-    function draw(curTime, writtenNotes, lang, showStaff) {
+    // selected: index of the note being edited, or -1
+    function draw(curTime, writtenNotes, lang, showStaff, selected) {
       lastTime = curTime;
       lastNotes = writtenNotes || [];
       lastLang = lang || 'he';
       lastShowStaff = showStaff !== false;
+      lastSelected = selected == null ? -1 : selected;
+      boxes = [];
 
       if (!width || !height) resize();
       if (!width || !height) return;
@@ -196,6 +201,8 @@
         const pillH = Math.max(15, Math.min(18, staffSpacing * 1.48));
         const r = pillH / 2;
 
+        boxes.push({ i, x: x1, w, y });
+
         ctx.save();
         if (isActive) {
           ctx.shadowColor = 'rgba(245,165,36,0.55)';
@@ -220,6 +227,13 @@
           ctx.stroke();
         }
         ctx.restore();
+
+        if (i === lastSelected) {
+          ctx.strokeStyle = '#eef2f9';
+          ctx.lineWidth = 2;
+          roundRect(ctx, x1 - 3, y - r - 3, w + 6, pillH + 6, r + 3);
+          ctx.stroke();
+        }
 
         // Note label inside or beside pill
         const info = root.SAX.midiToName(n.writtenMidi, lastLang);
@@ -264,7 +278,7 @@
       c.closePath();
     }
 
-    // Tap/click on staff seeks to clicked time
+    // Tap/click on staff seeks to clicked time; also tells which note was hit, if any
     if (opts.onSeek) {
       canvas.style.cursor = 'pointer';
       canvas.addEventListener('click', (e) => {
@@ -272,13 +286,19 @@
         const clickX = e.clientX - rect.left;
         const playheadX = rect.width * 0.24;
         const targetT = Math.max(0, lastTime + (clickX - playheadX) / pxPerSec);
-        opts.onSeek(targetT);
+        const clickY = e.clientY - rect.top;
+        let hit = -1, near = 22;
+        for (const b of boxes) {
+          const off = Math.abs(clickY - b.y);
+          if (clickX >= b.x - 4 && clickX <= b.x + b.w + 4 && off < near) { near = off; hit = b.i; }
+        }
+        opts.onSeek(targetT, hit);
       });
     }
 
     function handleResize() {
       resize();
-      draw(lastTime, lastNotes, lastLang, lastShowStaff);
+      draw(lastTime, lastNotes, lastLang, lastShowStaff, lastSelected);
     }
 
     window.addEventListener('resize', handleResize);
@@ -289,7 +309,8 @@
 
     return {
       resize,
-      draw
+      draw,
+      setZoom(v) { pxPerSec = v; }
     };
   }
 

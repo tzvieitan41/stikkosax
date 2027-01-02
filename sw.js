@@ -1,5 +1,5 @@
 /* StikkoSax — Offline-capable Service Worker (Network-first for fresh updates, Cache fallback offline) */
-const CACHE = 'stikkosax-v0.4.0';
+const CACHE = 'stikkosax-v0.5.0';
 // Sounds, models and the wasm runtime: big, fetched on first use, kept across app updates.
 // Raise the number when one of these files changes.
 const BIG = 'stikkosax-big-1';
@@ -14,6 +14,7 @@ const ASSETS = [
   './melody-worker.js',
   './melody-net.js',
   './audio-synth.js',
+  './stretch.js',
   './app.js',
   './manifest.webmanifest'
 ];

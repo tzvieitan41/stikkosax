@@ -179,6 +179,9 @@
       gap: 5px;
       z-index: 2;
     }
+    /* They would cover the high notes that are about to be played */
+    .staff-tools { transition: opacity 0.2s; }
+    body.playing .staff-tools { opacity: 0; pointer-events: none; }
     .mini-chip {
       appearance: none;
       border: 1px solid var(--line2);
@@ -485,6 +488,44 @@
       border-color: var(--accent2);
     }
     .nkey small { font-size: 9.5px; opacity: 0.72; font-weight: 600; }
+
+    /* Note editor: takes the place of the diagram while notes are being corrected */
+    .edit-panel { display: none; padding: 12px; flex-direction: column; gap: 9px; }
+    body.editing .edit-panel { display: flex; }
+    body.editing .stage-main, body.editing .mic-bar, body.editing .staff-tools { display: none; }
+    body.editing .explorer { display: block; }
+    .edit-head { display: flex; align-items: center; gap: 10px; }
+    .edit-head .note-big { font-size: 28px; min-height: 0; margin: 0; white-space: nowrap; }
+    .edit-pos { flex: 1; font-size: 12px; color: var(--muted); font-weight: 600; }
+    .edit-done {
+      border: 0;
+      border-radius: 999px;
+      min-height: 36px;
+      padding: 0 18px;
+      background: var(--accent);
+      color: var(--accent-dark);
+      font: inherit;
+      font-size: 13.5px;
+      font-weight: 800;
+      cursor: pointer;
+    }
+    .edit-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
+    .edit-row.pitch { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .edit-row.time, .edit-row.pitch { direction: ltr; } /* as on the staff and on the strip of notes */
+    .edit-row button {
+      min-height: 42px;
+      border: 1px solid var(--line);
+      border-radius: 11px;
+      background: var(--panel);
+      color: var(--text);
+      font: inherit;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .edit-row button:disabled { opacity: 0.4; }
+    .edit-row.pitch button { border-color: rgba(245, 165, 36, 0.45); color: var(--accent2); }
+    .edit-hint { margin: 0; font-size: 12px; line-height: 1.45; color: var(--muted); }
 
     /* Stage Overlays (Processing & Mic Recording) */
     .overlay {
@@ -975,6 +1016,12 @@
       cursor: pointer;
     }
 
+    @media (max-width: 350px) {
+      .sax-bar button { min-width: 0; padding-inline: 2px; font-size: 11.5px; letter-spacing: 0; white-space: normal; line-height: 1.2; }
+      html:not([dir="rtl"]) .listen-bar { padding: 3px; gap: 1px; }
+      html:not([dir="rtl"]) .listen-bar button { min-width: 0; padding: 0 2px; font-size: 11px; white-space: normal; }
+    }
+
     /* === Phone on its side: diagram, staff and note on one screen, transport below === */
     @media (orientation: landscape) and (max-height: 500px) {
       body {
@@ -1021,6 +1068,15 @@
       .next-card { flex: 1; flex-direction: column; justify-content: center; }
       .mic-bar { grid-column: 2; grid-row: 3; }
       .explorer, #explorerToggleBtn { display: none; }
+      body.editing .staff-wrap { grid-column: 1 / -1; }
+      body.editing .edit-panel { grid-column: 1 / -1; grid-row: 2; min-height: 0; overflow-y: auto; padding: 6px 10px; gap: 6px; }
+      body.editing .edit-panel { display: grid; grid-template-columns: 2fr 3fr; align-content: center; }
+      .edit-head, .edit-row:last-of-type { grid-column: 1 / -1; }
+      html[dir="rtl"] .edit-panel { direction: rtl; }
+      body.editing .explorer { grid-column: 1 / -1; grid-row: 3; min-width: 0; }
+      .edit-row button { min-height: 34px; }
+      .edit-done { min-height: 30px; }
+      .edit-hint { display: none; }
     }
   </style>
 </head>
@@ -1109,6 +1165,30 @@
         </div>
       </div>
 
+      <!-- Note editor -->
+      <div class="edit-panel" id="editPanel">
+        <div class="edit-head">
+          <div class="note-big" id="editNote">—</div>
+          <span class="edit-pos" id="editPos"></span>
+          <button type="button" class="edit-done" id="editDoneBtn">סיום</button>
+        </div>
+        <div class="edit-row pitch">
+          <button type="button" id="editDownBtn">חצי טון למטה</button>
+          <button type="button" id="editUpBtn">חצי טון למעלה</button>
+        </div>
+        <div class="edit-row time">
+          <button type="button" id="editPrevBtn">הקודם</button>
+          <button type="button" id="editHearBtn">השמע</button>
+          <button type="button" id="editNextBtn">הבא</button>
+        </div>
+        <div class="edit-row">
+          <button type="button" id="editDeleteBtn">מחק</button>
+          <button type="button" id="editAddBtn">הוסף תו</button>
+          <button type="button" id="editUndoBtn">בטל שינוי</button>
+        </div>
+        <p class="edit-hint" id="editHint"></p>
+      </div>
+
       <!-- Live Microphone Pitch Match / Wait-for-Me Bar -->
       <div class="mic-bar" id="micBar" hidden>
         <div class="mic-read">
@@ -1155,6 +1235,7 @@
       <div class="song-chips">
         <button type="button" id="octaveBtn" class="chip-btn">אוקטבה: אוטו׳</button>
         <button type="button" id="extractModeBtn" class="chip-btn" hidden>מצב: שירה / מלודיה</button>
+        <button type="button" id="editBtn" class="chip-btn" hidden>תקן תווים</button>
         <select id="midiTrackSel" class="chip-btn" hidden aria-label="MIDI Track"></select>
       </div>
     </div>
@@ -1273,6 +1354,7 @@
   <script src="midi.js"></script>
   <script src="melody-worker.js"></script>
   <script src="audio-synth.js"></script>
+  <script src="stretch.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

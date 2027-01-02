@@ -6,7 +6,7 @@
 (function () {
   'use strict';
 
-  const APP_VERSION = '0.4.0';
+  const APP_VERSION = '0.5.0';
   const MELODY_VERSION = 6; // raise when the melody engine changes: saved songs are analysed again
   const SPEEDS = [1.0, 0.85, 0.75, 0.6, 0.5];
   const OCTAVE_MODES = ['auto', 0, 12, -12];
@@ -31,10 +31,14 @@
 
     // Playback state
     playing: false,
+    preparing: false,         // play was pressed, the sounds are still loading
+    playRun: 0,               // counts starts, so that an old one that finishes loading late is ignored
     curTime: 0,               // Song timeline position (seconds)
     playStartCtxTime: 0,
     playStartSongTime: 0,
     audioSrcNodes: [],
+    audioOut: null,
+    stretch: null,            // a slowed song that is being prepared piece by piece
     schedNextNoteIdx: 0,
     schedNextChordIdx: 0,
     schedTimer: 0,
@@ -43,6 +47,9 @@
     // A-B Loop
     loopA: null,
     loopB: null,
+
+    // Note editor: { sel: index of the selected note, undo: earlier { notes, sel } }
+    edit: null,
 
     // Manual note preview (when paused and user taps note strip)
     previewWrittenMidi: null,
@@ -129,6 +136,22 @@
     });
   }
 
+  // Change a few fields of a saved song. The audio is taken from the database itself: the file the
+  // song was opened from may be gone by now.
+  async function dbPatch(id, changes) {
+    const db = await openDB();
+    if (!db) return;
+    return new Promise((resolve) => {
+      const tx = db.transaction(DB_STORE, 'readwrite');
+      const store = tx.objectStore(DB_STORE);
+      store.get(id).onsuccess = (e) => {
+        if (e.target.result) store.put(Object.assign(e.target.result, changes));
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
+  }
+
   async function dbDelete(id) {
     const db = await openDB();
     if (!db) return;
@@ -155,7 +178,10 @@
   });
 
   const notationView = window.SAX_NOTATION.createNotationView($('notationCanvas'), {
-    onSeek: (targetT) => seekTo(targetT)
+    onSeek: (targetT, noteIdx) => {
+      if (state.edit && noteIdx >= 0) selectNote(noteIdx);
+      else seekTo(targetT);
+    }
   });
 
   // === Toast helper ===
@@ -191,6 +217,7 @@
       btn.innerHTML = '<span>' + topLbl + '</span><small>' + subLbl + '</small>';
       btn.addEventListener('click', () => {
         if (state.playing) pausePlayback();
+        if (state.edit) { replaceSelected(m); return; }
         state.previewWrittenMidi = m;
         const concert = window.SAX.writtenToConcert(m, state.saxType, 0);
         const playIt = () => window.SAX_AUDIO.playSaxNote(concert, null, 0.85, 0.28, state.saxType);
@@ -211,17 +238,21 @@
     const target = strip.querySelector('.nkey[data-midi="' + writtenMidi + '"]');
     if (target) {
       target.classList.add('active');
+      if (state.edit) { // keep the key of the selected note in view, next to the ones that may replace it
+        const s = strip.getBoundingClientRect(), b = target.getBoundingClientRect();
+        strip.scrollBy({ left: b.left - s.left - (s.width - b.width) / 2, behavior: 'smooth' });
+      }
     }
   }
 
   // === Transposition & Song Preparation ===
-  function recomputeWrittenNotes() {
+  function recomputeWrittenNotes(keepShift) {
     if (!state.song) {
       state.writtenNotes = [];
       return;
     }
     const mode = OCTAVE_MODES[state.octaveModeIdx];
-    const shift = mode === 'auto'
+    const shift = mode === 'auto' && keepShift ? state.appliedOctaveShift : mode === 'auto'
       ? window.SAX.computeBestOctaveShift(state.song.concertNotes, state.saxType, 0)
       : mode;
     state.appliedOctaveShift = shift;
@@ -258,6 +289,7 @@
   }
 
   function loadSong(songObj, autoPlay) {
+    closeEditor();
     stopPlayback();
     state.song = songObj;
     state.curTime = 0;
@@ -274,9 +306,7 @@
     $('songTitle').textContent = songObj.source === 'demo'
       ? (lang === 'he' ? songObj.titleHe : songObj.titleEn)
       : songObj.title;
-    $('songStats').textContent =
-      (songObj.bpm ? (songObj.bpm + ' ' + window.I18N.t('bpm') + ' · ') : '') +
-      songObj.concertNotes.length + ' ' + window.I18N.t('notesCount');
+    updateSongStats();
 
     $('seekRange').max = String(Math.max(0.1, songObj.duration));
     $('seekRange').value = '0';
@@ -285,6 +315,7 @@
 
     // Show extraction mode chip for audio songs; MIDI track selector for multi-track MIDI
     $('extractModeBtn').hidden = songObj.source !== 'audio';
+    $('editBtn').hidden = songObj.source === 'demo' || !songObj.concertNotes.length;
     $('listenBandBtn').hidden = !songObj.voiceBuffer;
     if (!songObj.voiceBuffer && state.listenMode === 'band') setListenMode('full');
     const trackSel = $('midiTrackSel');
@@ -310,13 +341,192 @@
     if (autoPlay) startPlayback();
   }
 
+  function updateSongStats() {
+    const s = state.song;
+    $('songStats').textContent = (s.bpm ? (s.bpm + ' ' + window.I18N.t('bpm') + ' · ') : '') +
+      s.concertNotes.length + ' ' + window.I18N.t('notesCount');
+  }
+
+  // === Note Editor ===
+  function openEditor() {
+    if (!state.song || state.song.source === 'demo' || !state.song.concertNotes.length) return;
+    pausePlayback();
+    state.previewWrittenMidi = null;
+    state.edit = { sel: 0, undo: [] };
+    document.body.classList.add('editing');
+    notationView.setZoom(210); // short notes get wide enough for a finger
+    window.SAX_AUDIO.getCtx();
+    window.SAX_AUDIO.preloadBank(state.saxType);
+    $('editBtn').classList.add('on');
+    selectAtPlayhead();
+    renderFrame();
+  }
+
+  function closeEditor() {
+    if (!state.edit) return;
+    flushEdits();
+    state.edit = null;
+    document.body.classList.remove('editing');
+    notationView.setZoom(125);
+    $('editBtn').classList.remove('on');
+    notationView.resize();
+    renderFrame();
+  }
+
+  function selectAtPlayhead(time) {
+    const notes = state.writtenNotes;
+    let i = findFirstIndexAfter(notes, (time == null ? state.curTime : time) + 0.02) - 1;
+    if (i < 0) i = 0;
+    state.edit.sel = Math.min(i, notes.length - 1);
+  }
+
+  function selectNote(i) {
+    const notes = state.writtenNotes;
+    if (!state.edit || !notes.length) return;
+    if (state.playing) pausePlayback();
+    state.edit.sel = Math.max(0, Math.min(notes.length - 1, i));
+    state.curTime = notes[state.edit.sel].t + 0.001;
+    renderFrame();
+    soundSelected();
+  }
+
+  function soundSelected(when) {
+    const n = state.writtenNotes[state.edit.sel];
+    if (!n) return;
+    const dur = Math.max(0.35, Math.min(1.2, n.dur));
+    if (!when) { // not on top of the note tapped just before
+      window.SAX_AUDIO.stopAll();
+      stopAudioBuffer();
+    }
+    const play = () => window.SAX_AUDIO.playSaxNote(n.soundMidi, when || null, dur, 0.28, state.saxType);
+    if (window.SAX_AUDIO.isBankReady(state.saxType)) play();
+    else window.SAX_AUDIO.preloadBank(state.saxType).then(play);
+  }
+
+  // The singer (or the recording, when nobody sings) in the selected note, and then the sax
+  function compareSelected() {
+    const n = state.writtenNotes[state.edit.sel];
+    const buffer = state.song.voiceBuffer || state.song.audioBuffer;
+    if (!n) return;
+    if (state.playing) pausePlayback();
+    window.SAX_AUDIO.stopAll();
+    stopAudioBuffer();
+    if (!buffer) { soundSelected(); return; }
+    const ctx = window.SAX_AUDIO.getCtx();
+    const at = ctx.currentTime + 0.05, dur = Math.max(0.3, n.dur);
+    const src = ctx.createBufferSource(), out = ctx.createGain();
+    src.buffer = buffer;
+    out.gain.setValueAtTime(0, at);
+    out.gain.linearRampToValueAtTime(1, at + 0.02);
+    out.gain.setValueAtTime(1, at + dur);
+    out.gain.linearRampToValueAtTime(0, at + dur + 0.04);
+    src.connect(out);
+    out.connect(ctx.destination);
+    src.start(at, n.t, dur + 0.05);
+    state.audioSrcNodes = [src];
+    state.audioOut = out;
+    soundSelected(at + dur + 0.15);
+  }
+
+  // Put a new list of notes in the song; select the note at index `sel`
+  function applyEdit(notes, sel) {
+    const song = state.song;
+    state.edit.undo.push({ notes: song.concertNotes, sel: state.edit.sel });
+    if (state.edit.undo.length > 100) state.edit.undo.shift();
+    useEditedNotes(notes, sel);
+  }
+
+  function useEditedNotes(notes, sel) {
+    const song = state.song;
+    song.concertNotes = notes;
+    song.edited = true;
+    if (song.midiTracks) song.midiTracks[song.activeTrack].notes = notes;
+    const saved = state.savedSongs.find((s) => s.id === song.id);
+    if (saved) Object.assign(saved, { concertNotes: notes, edited: true, midiTracks: song.midiTracks });
+    recomputeWrittenNotes(true);
+    updateSongStats();
+    clearTimeout(state.edit.saveTimer);
+    state.edit.unsaved = true;
+    state.edit.saveTimer = setTimeout(flushEdits, 1500);
+    if (notes.length) selectNote(sel);
+    else renderFrame();
+  }
+
+  async function flushEdits() {
+    const edit = state.edit, song = state.song;
+    if (!edit || !edit.unsaved) return;
+    clearTimeout(edit.saveTimer);
+    edit.unsaved = false;
+    const changes = { concertNotes: song.concertNotes, edited: true };
+    if (song.midiTracks) changes.midiTracks = song.midiTracks;
+    await dbPatch(song.id, changes);
+    await refreshMySongs();
+  }
+
+  function moveSelected(semitones) {
+    const i = state.edit.sel, notes = state.song.concertNotes, n = notes[i];
+    if (!n || !semitones || n.midi + semitones < 24 || n.midi + semitones > 108) return;
+    const next = notes.slice();
+    next[i] = Object.assign({}, n, { midi: n.midi + semitones });
+    applyEdit(next, i);
+  }
+
+  function replaceSelected(writtenMidi) {
+    const n = state.writtenNotes[state.edit.sel];
+    if (!n) return;
+    if (writtenMidi === n.writtenMidi) soundSelected();
+    else moveSelected(writtenMidi - n.writtenMidi);
+  }
+
+  function deleteSelected() {
+    const i = state.edit.sel, notes = state.song.concertNotes;
+    if (notes[i]) applyEdit(notes.filter((_, k) => k !== i), i);
+  }
+
+  // A new note in the silence after the selected one (at the playhead, if it is there).
+  // When there is no silence, the selected note is cut in two.
+  function addAfterSelected() {
+    const i = state.edit.sel, notes = state.song.concertNotes, n = notes[i];
+    if (!n) return;
+    const end = n.t + n.dur, next = notes[i + 1];
+    const limit = next ? next.t : state.song.duration;
+    const from = state.curTime > end && state.curTime < limit - 0.12 ? state.curTime : end;
+    const list = notes.slice();
+    if (limit - from >= 0.12) {
+      list.splice(i + 1, 0, Object.assign({}, n, { t: +from.toFixed(3), dur: +Math.min(0.5, limit - from).toFixed(3) }));
+    } else if (n.dur >= 0.2) {
+      const half = +(n.dur / 2).toFixed(3);
+      list[i] = Object.assign({}, n, { dur: half });
+      list.splice(i + 1, 0, Object.assign({}, n, { t: +(n.t + half).toFixed(3), dur: +(n.dur - half).toFixed(3) }));
+    } else {
+      showToast(window.I18N.t('editNoRoom'));
+      return;
+    }
+    applyEdit(list, i + 1);
+  }
+
+  function undoEdit() {
+    const before = state.edit.undo.pop();
+    if (before) useEditedNotes(before.notes, before.sel);
+  }
+
+  function renderEditor(lang) {
+    const t = window.I18N.t, n = state.writtenNotes[state.edit.sel];
+    $('editNote').textContent = n ? window.SAX.midiToName(n.writtenMidi, lang).display : '—';
+    $('editPos').textContent = n
+      ? t('editPos').replace('{n}', state.edit.sel + 1).replace('{total}', state.writtenNotes.length) : '';
+    $('editHearBtn').textContent = t(state.song.audioBuffer ? 'editCompare' : 'editHear');
+    $('editUndoBtn').disabled = !state.edit.undo.length;
+    highlightStripNote(n ? n.writtenMidi : null);
+  }
+
   // === Playback Engine ===
   function currentSpeed() { return SPEEDS[state.speedIdx]; }
 
   function getPlayheadSongTime() {
-    if (!state.playing) return state.curTime;
+    if (!state.playing || state.preparing) return state.curTime;
     const ctx = window.SAX_AUDIO.getCtx();
-    const elapsed = (ctx.currentTime - state.playStartCtxTime) * currentSpeed();
+    const elapsed = Math.max(0, ctx.currentTime - state.playStartCtxTime) * currentSpeed();
     return Math.max(0, state.playStartSongTime + elapsed);
   }
 
@@ -328,7 +538,10 @@
 
     // Unlock Web Audio synchronously inside user gesture (required on iPhone Safari)
     const ctx = window.SAX_AUDIO.getCtx();
+    const run = ++state.playRun;
     state.playing = true;
+    state.preparing = true;
+    stopAudioBuffer();
     updatePlayIcon();
 
     // Ensure real saxophone & piano sample banks are decoded before scheduling the first note
@@ -343,12 +556,13 @@
     }
     if (waits.length) {
       await Promise.all(waits);
-      if (!state.playing) return; // User paused while loading
+      if (!state.playing || run !== state.playRun) return; // User paused while loading
     }
 
     // A moment ahead, so that the song and the voice that cancels its singer start on the same sample
-    state.playStartCtxTime = ctx.currentTime + 0.03;
+    state.playStartCtxTime = ctx.currentTime + (currentSpeed() === 1 ? 0.03 : 0.08);
     state.playStartSongTime = state.curTime;
+    state.preparing = false;
 
     // Start original audio buffer if audio song and not 'sax' only mode
     startAudioBufferIfNeeded();
@@ -365,17 +579,30 @@
   }
 
   function startAudioBufferIfNeeded() {
-    stopAudioBuffer();
     if (!state.song || state.song.source !== 'audio' || !state.song.audioBuffer) return;
     if (state.listenMode === 'sax') return; // Sax-only plays real sampled extracted melody
     const ctx = window.SAX_AUDIO.getCtx();
     const out = ctx.createGain();
-    out.gain.value = state.listenMode === 'band' ? state.song.bandGain || 0.8 : 0.85;
+    out.gain.setValueAtTime(0, state.playStartCtxTime);
+    out.gain.linearRampToValueAtTime(state.listenMode === 'band' ? state.song.bandGain || 0.8 : 0.85, state.playStartCtxTime + 0.01);
     out.connect(ctx.destination);
+    state.audioOut = out;
+    const voice = state.listenMode !== 'full' && state.song.voiceBuffer;
+    if (currentSpeed() !== 1) {
+      const song = state.song.audioBuffer, rate = song.sampleRate;
+      const channels = [song.getChannelData(0)];
+      if (song.numberOfChannels > 1) channels.push(song.getChannelData(1));
+      state.stretch = {
+        rate,
+        source: window.SAX_STRETCH.createStretcher(channels, voice ? voice.getChannelData(0) : null, rate, currentSpeed(), state.curTime),
+        nextSample: Math.ceil(state.playStartCtxTime * rate)
+      };
+      feedStretch(0.4); // the rest follows from scheduleTick
+      return;
+    }
     const play = (buffer, level) => {
       const src = ctx.createBufferSource();
       src.buffer = buffer;
-      src.playbackRate.value = currentSpeed();
       const gain = ctx.createGain();
       gain.gain.value = level;
       src.connect(gain);
@@ -387,8 +614,27 @@
     };
     state.audioSrcNodes = [play(state.song.audioBuffer, 1)];
     // The band without the singer: the same song plus the singer's voice upside down
-    if (state.song.voiceBuffer && state.listenMode !== 'full') {
-      state.audioSrcNodes.push(play(state.song.voiceBuffer, -1));
+    if (voice) state.audioSrcNodes.push(play(voice, -1));
+  }
+
+  // Keep the next `ahead` seconds of a slowed song ready, in pieces that join on the exact sample
+  function feedStretch(ahead) {
+    const s = state.stretch;
+    if (!s) return;
+    const ctx = window.SAX_AUDIO.getCtx();
+    while (s.nextSample / s.rate < ctx.currentTime + ahead) {
+      const parts = s.source.next(8);
+      const buffer = ctx.createBuffer(parts.length, parts[0].length, s.rate);
+      parts.forEach((p, c) => buffer.getChannelData(c).set(p));
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      src.connect(state.audioOut);
+      const at = s.nextSample / s.rate, late = ctx.currentTime - at;
+      if (late < buffer.duration) src.start(Math.max(0, at), Math.max(0, late));
+      s.nextSample += parts[0].length;
+      state.audioSrcNodes = state.audioSrcNodes.filter((old) => !old.over);
+      state.audioSrcNodes.push(src);
+      src.onended = () => { src.over = true; };
     }
   }
 
@@ -440,10 +686,20 @@
   }
 
   function stopAudioBuffer() {
-    for (const src of state.audioSrcNodes) {
-      try { src.stop(); } catch (_) {}
-      try { src.disconnect(); } catch (_) {}
+    const out = state.audioOut;
+    if (out) { // a very short fade, so that it does not click
+      const now = window.SAX_AUDIO.getCtx().currentTime;
+      const level = out.gain.value;
+      out.gain.cancelScheduledValues(now);
+      out.gain.setValueAtTime(level, now);
+      out.gain.linearRampToValueAtTime(0, now + 0.02);
+      for (const src of state.audioSrcNodes) {
+        try { src.stop(now + 0.03); } catch (_) {}
+      }
+      setTimeout(() => out.disconnect(), 120);
     }
+    state.audioOut = null;
+    state.stretch = null;
     state.audioSrcNodes = [];
   }
 
@@ -451,6 +707,7 @@
     if (!state.playing) return;
     state.curTime = getPlayheadSongTime();
     state.playing = false;
+    state.preparing = false;
     stopAudioBuffer();
     window.SAX_AUDIO.stopAll();
     clearInterval(state.schedTimer);
@@ -458,6 +715,7 @@
     cancelAnimationFrame(state.rafId);
     state.rafId = 0;
     updatePlayIcon();
+    if (state.edit) selectAtPlayhead(); // heard a wrong note, pressed pause: it is the selected one
     renderFrame();
   }
 
@@ -473,6 +731,7 @@
     state.curTime = Math.max(0, Math.min(state.song.duration, sec));
     state.previewWrittenMidi = null;
     state.waitingForNoteIdx = -1;
+    if (state.edit) selectAtPlayhead();
     renderFrame();
     if (wasPlaying) startPlayback();
   }
@@ -490,6 +749,7 @@
 
   function scheduleTick() {
     if (!state.playing || !state.song) return;
+    feedStretch(1.5);
     const ctx = window.SAX_AUDIO.getCtx();
     const spd = currentSpeed();
     const nowSong = getPlayheadSongTime();
@@ -544,9 +804,7 @@
         const whenCtx = state.playStartCtxTime + (n.t - state.playStartSongTime) / spd;
         const durCtx = Math.max(0.09, n.playDur / spd);
         const vol = state.listenMode === 'sax' ? 0.30 : (state.listenMode === 'band' ? 0.23 : 0.27);
-        // A slowed recording also sounds lower; next to it the sax has to follow
-        const tune = state.song.source === 'audio' && state.listenMode === 'band' ? spd : 1;
-        window.SAX_AUDIO.playSaxNote(n.soundMidi, whenCtx, durCtx, vol, state.saxType, Object.assign({ tune }, n));
+        window.SAX_AUDIO.playSaxNote(n.soundMidi, whenCtx, durCtx, vol, state.saxType, n);
       }
     }
 
@@ -604,7 +862,8 @@
     const lang = window.I18N.getLang();
     const t = window.I18N.t;
     const songT = getPlayheadSongTime();
-    const visTime = Math.max(0, songT - state.syncMs / 1000);
+    // While editing, the selected note is shown exactly, without the headphone delay
+    const visTime = state.edit && !state.playing ? songT : Math.max(0, songT - state.syncMs / 1000);
 
     // Update scrubber & timestamps
     if (state.song) {
@@ -616,7 +875,14 @@
     }
 
     // Draw scrolling staff
-    notationView.draw(visTime, state.writtenNotes, lang, state.showStaff);
+    notationView.draw(visTime, state.writtenNotes, lang, state.showStaff,
+      state.edit && !state.playing ? state.edit.sel : -1);
+
+    if (state.edit) {
+      if (state.playing) selectAtPlayhead(visTime);
+      renderEditor(lang);
+      return;
+    }
 
     // Determine active & upcoming note
     let activeWritten = null;
@@ -715,6 +981,7 @@
   }
 
   function updatePlayIcon() {
+    document.body.classList.toggle('playing', state.playing);
     $('playIcon').innerHTML = state.playing
       ? '<path d="M6 5h4v14H6zm8 0h4v14h-4z"/>'
       : '<path d="M8 5.14v14l11-7-11-7z"/>';
@@ -1090,7 +1357,7 @@
       openBtn.innerHTML = '<span class="nm">' + escapeHtml(s.title) + '</span><span class="mt">' +
         (s.source === 'midi' ? 'MIDI' : 'Audio') + ' · ' + s.concertNotes.length + ' ' + window.I18N.t('notesCount') + '</span>';
       openBtn.addEventListener('click', async () => {
-        if (s.source === 'audio' && s.audioBlob && (s.melodyVersion || 0) < MELODY_VERSION && navigator.onLine !== false) {
+        if (s.source === 'audio' && s.audioBlob && (s.melodyVersion || 0) < MELODY_VERSION && !s.edited && navigator.onLine !== false) {
           pausePlayback();
           state.extractMode = s.extractMode || 'vocal';
           $('extractModeBtn').textContent = window.I18N.t(state.extractMode === 'vocal' ? 'modeVocal' : 'modeSolo');
@@ -1172,6 +1439,11 @@
     $('explorerToggleBtn').textContent = t('explorerToggle');
     $('lblNowPlaying').textContent = t('nowPlaying');
     $('lblNextNote').textContent = t('nextNote');
+    $('editBtn').textContent = t('editNotes');
+    $('editPanel').setAttribute('aria-label', t('editTitle'));
+    $('editDoneBtn').textContent = t('editDone');
+    $('editHint').textContent = t('editHint');
+    for (const k of ['Down', 'Up', 'Prev', 'Next', 'Delete', 'Add', 'Undo']) $('edit' + k + 'Btn').textContent = t('edit' + k);
     $('lblHandL').textContent = t('lh');
     $('lblHandR').textContent = t('rh');
     $('lblMicHearing').textContent = t('micHearing');
@@ -1212,6 +1484,7 @@
     if (state.song && state.song.source === 'demo') {
       $('songTitle').textContent = lang === 'he' ? state.song.titleHe : state.song.titleEn;
     }
+    if (state.song) updateSongStats();
     renderFrame();
   }
 
@@ -1273,6 +1546,8 @@
 
     // Audio extraction mode switch (Vocal vs Solo) — re-analyzes loaded audio cleanly
     $('extractModeBtn').addEventListener('click', async () => {
+      if (state.song && state.song.edited && !window.confirm(window.I18N.t('editLose'))) return;
+      closeEditor();
       state.extractMode = state.extractMode === 'vocal' ? 'solo' : 'vocal';
       $('extractModeBtn').textContent = window.I18N.t(state.extractMode === 'vocal' ? 'modeVocal' : 'modeSolo');
       if (state.song && state.song.source === 'audio' && state.song.audioBlob) {
@@ -1286,13 +1561,25 @@
       const idx = Number($('midiTrackSel').value);
       const tr = state.song.midiTracks[idx];
       if (!tr) return;
+      closeEditor();
       state.song.activeTrack = idx;
       state.song.concertNotes = tr.notes;
-      $('songStats').textContent =
-        (state.song.bpm ? (state.song.bpm + ' ' + window.I18N.t('bpm') + ' · ') : '') +
-        tr.notes.length + ' ' + window.I18N.t('notesCount');
+      updateSongStats();
       recomputeWrittenNotes();
     });
+
+    // Note editor
+    $('editBtn').addEventListener('click', () => { if (state.edit) closeEditor(); else openEditor(); });
+    $('editDoneBtn').addEventListener('click', closeEditor);
+    $('editDownBtn').addEventListener('click', () => moveSelected(-1));
+    $('editUpBtn').addEventListener('click', () => moveSelected(1));
+    $('editPrevBtn').addEventListener('click', () => selectNote(state.edit.sel - 1));
+    $('editNextBtn').addEventListener('click', () => selectNote(state.edit.sel + 1));
+    $('editHearBtn').addEventListener('click', compareSelected);
+    $('editDeleteBtn').addEventListener('click', deleteSelected);
+    $('editAddBtn').addEventListener('click', addAfterSelected);
+    $('editUndoBtn').addEventListener('click', undoEdit);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) flushEdits(); });
 
     // Timeline seek
     $('seekRange').addEventListener('input', (e) => {
@@ -1411,6 +1698,13 @@
       if (e.code === 'Space') {
         e.preventDefault();
         if (state.playing) pausePlayback(); else startPlayback();
+      } else if (state.edit && /^(Arrow|Delete|Backspace)/.test(e.code)) {
+        e.preventDefault();
+        if (e.code === 'ArrowUp') moveSelected(1);
+        else if (e.code === 'ArrowDown') moveSelected(-1);
+        else if (e.code === 'ArrowLeft') selectNote(state.edit.sel - 1);
+        else if (e.code === 'ArrowRight') selectNote(state.edit.sel + 1);
+        else deleteSelected();
       } else if (e.code === 'ArrowLeft') {
         seekTo(getPlayheadSongTime() - 3);
       } else if (e.code === 'ArrowRight') {
